@@ -9,8 +9,8 @@ from sqlalchemy import select
 
 from app import db
 from app.handlers.ttt import check_games, monthly_reset, remind_reports
-from app.features import assignment_text, congrats_text, countdown_text, is_birthday_today, jtoday, now_local
-from app.models import Assignment, BdPin, Birthday, Countdown, Member
+from app.features import WAKE_TEXT, assignment_text, congrats_text, countdown_text, is_birthday_today, jtoday, now_local
+from app.models import Assignment, BdPin, Birthday, Chat, Countdown, Member
 from app.utils import esc, fmt_left, mention, utcnow
 
 log = logging.getLogger(__name__)
@@ -101,9 +101,22 @@ async def congratulate(bot: Bot) -> None:
         await s.commit()
 
 
+async def wake_up(bot: Bot) -> None:
+    """وقتِ بیدار شدن رسید: پیام صبح‌بخیر در گروه و فعال‌شدن دوبارهٔ ai"""
+    async with db.Session() as s:
+        rows = (await s.scalars(select(Chat).where(
+            Chat.sleep_until.is_not(None), Chat.sleep_until <= utcnow()))).all()
+        for c in rows:
+            c.sleep_until = None
+            with suppress(TelegramAPIError):
+                await bot.send_message(c.id, WAKE_TEXT)
+        await s.commit()
+
+
 def start(bot: Bot) -> AsyncIOScheduler:
     sched = AsyncIOScheduler(timezone="UTC")
     sched.add_job(remind, "interval", minutes=1, args=[bot], max_instances=1, coalesce=True)
+    sched.add_job(wake_up, "interval", minutes=1, args=[bot], max_instances=1, coalesce=True)
     sched.add_job(update_countdowns, "interval", minutes=5, args=[bot], max_instances=1, coalesce=True)
     sched.add_job(congratulate, "interval", minutes=10, args=[bot], max_instances=1, coalesce=True)
     sched.add_job(check_games, "interval", minutes=1, args=[bot], max_instances=1, coalesce=True)

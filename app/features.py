@@ -1,5 +1,5 @@
 import random
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import jdatetime
 from aiogram import Bot
@@ -14,6 +14,27 @@ FLOOD_WINDOW = 10   # ... در ۱۰ ثانیه = اسپم
 
 def now_local() -> datetime:
     return datetime.now(TZ)
+
+
+WAKE_HOUR = 7   # ساعت بیدار شدن ربات (وقت تهران)
+SLEEP_TEXT = ("😴 <b>ربات رفت لالا...</b>\n━━━━━━━━━━━━━━━━\n"
+              f"تا فردا صبح ساعت {WAKE_HOUR} بیدار نمی‌شم و دستور <code>ai</code> کار نمی‌کنه.\n"
+              "شب همگی بخیر 🌙")
+WAKE_TEXT = ("☀️ <b>صبح بخیر!</b>\n━━━━━━━━━━━━━━━━\n"
+             "ربات بیدار شد و دستور <code>ai</code> دوباره فعاله 🤖✨\nروز خوبی داشته باشید!")
+
+
+def next_wake():
+    """نزدیک‌ترین ساعت ۷ صبح (وقت تهران) به‌صورت UTC بدون tzinfo"""
+    now = now_local()
+    t = now.replace(hour=WAKE_HOUR, minute=0, second=0, microsecond=0)
+    if t <= now:
+        t += timedelta(days=1)
+    return t.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def is_sleeping(chat) -> bool:
+    return bool(chat and chat.sleep_until and chat.sleep_until > utcnow())
 
 
 def jtoday() -> jdatetime.date:

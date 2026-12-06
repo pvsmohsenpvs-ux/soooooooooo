@@ -21,6 +21,7 @@ class Chat(Base):
     mute_minutes: Mapped[int] = mapped_column(Integer, default=60)
     invite_link: Mapped[str | None] = mapped_column(String(255), nullable=True)
     rules: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sleep_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # ربات تا این زمان خواب است
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 

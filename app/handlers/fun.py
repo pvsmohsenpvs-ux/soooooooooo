@@ -15,7 +15,7 @@ from app.coins import get_wallet
 from app.callbacks import AiMenu
 from app.handlers import ttt
 from app.models import Birthday, Chat, Member
-from app.features import AI_GUIDE, fmt_bd, rules_text
+from app.features import AI_GUIDE, fmt_bd, is_sleeping, rules_text
 from app.services import get_member, touch_member
 from app.utils import LINE, bar, esc, fmt_left, jfmt, mention, utcnow
 
@@ -258,6 +258,8 @@ async def on_menu(cb: CallbackQuery, callback_data: AiMenu, bot: Bot, session):
         with suppress(TelegramAPIError):
             await cb.message.delete()
         return await cb.answer()
+    if is_sleeping(await session.get(Chat, chat_id)):  # ربات خوابیده
+        return await cb.answer("😴 ربات خوابیده؛ فردا صبح بیدار می‌شه.", show_alert=True)
     if d.a == "home" or d.a in VIEWS:  # جابه‌جایی بین دسته‌ها (همان پیام ویرایش می‌شود)
         view = "home" if d.a == "home" else VIEWS[d.a]
         with suppress(TelegramAPIError):

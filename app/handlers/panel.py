@@ -16,7 +16,7 @@ from app.coins import ENTRY_FEE, PRIZE, START_COINS, Wallet, get_wallet, reset_c
 from app.callbacks import CapOk, Menu
 from app.config import Settings
 from app.handlers import group as group_mod
-from app.features import (AI_GUIDE, DEFAULT_RULES, announce_text, assignment_text, FLOOD_LIMIT, FLOOD_WINDOW, bd_markup, countdown_text, days_until_birthday,
+from app.features import (AI_GUIDE, SLEEP_TEXT, WAKE_TEXT, is_sleeping, next_wake, DEFAULT_RULES, announce_text, assignment_text, FLOOD_LIMIT, FLOOD_WINDOW, bd_markup, countdown_text, days_until_birthday,
                           fmt_bd, jtoday, parse_birthday, rules_text)
 from app.models import Assignment, AuditLog, Birthday, Chat, Countdown, Member
 from app.services import (STAFF_ROLES, audit, can_admin, can_manage, get_member, group_link, role_of,
@@ -150,12 +150,16 @@ async def home_view(s, chat: Chat):
             f"▸ 📝 تکالیف باز: <b>{open_asg}</b>\n"
             f"▸ ⏳ شمارش معکوس فعال: <b>{cds}</b>\n"
             f"▸ 🚫 بن‌شده‌ها: <b>{banned}</b>\n"
-            f"{LINE}\n✨ یکی از بخش‌های زیر را انتخاب کنید 👇")
+            + (f"▸ 😴 ربات خوابیده تا: <b>{jfmt(chat.sleep_until)}</b>\n" if is_sleeping(chat) else "")
+            + f"{LINE}\n✨ یکی از بخش‌های زیر را انتخاب کنید 👇")
+    sleep_btn = (btn("☀️ بیدار کردن ربات", a="wake", c=cid) if is_sleeping(chat)
+                 else btn("😴 ربات بره لالا", a="zzz", c=cid))
     return text, kb(
         [btn("📝 تکالیف کلاس و ارسال اطلاعیه", a="grp", c=cid, v="class")],
         [btn("👥 مدیریت اعضا، آمار و گزارش", a="grp", c=cid, v="mem")],
         [btn("🪙 مدیریت سکه اعضا", a="coins", c=cid)],
         [btn("🛡 تنظیمات گروه و فهرست گروه‌ها", a="grp", c=cid, v="set")],
+        [sleep_btn],
     )
 
 
@@ -588,6 +592,22 @@ async def home(cb: CallbackQuery, callback_data: Menu, session, state: FSMContex
     text, markup = await home_view(session, await session.get(Chat, callback_data.c))
     await show(cb, text, markup)
     await cb.answer()
+
+
+@router.callback_query(Menu.filter(F.a.in_({"zzz", "wake"})))
+async def sleep_toggle(cb: CallbackQuery, callback_data: Menu, bot: Bot, session):
+    """ربات تا فردا صبح می‌خوابد (ai کار نمی‌کند) یا زودتر بیدار می‌شود."""
+    d = callback_data
+    chat = await session.get(Chat, d.c)
+    if d.a == "zzz":
+        chat.sleep_until, msg, note = next_wake(), SLEEP_TEXT, "😴 ربات خوابید؛ فردا صبح بیدار می‌شود."
+    else:
+        chat.sleep_until, msg, note = None, WAKE_TEXT, "☀️ ربات بیدار شد."
+    with suppress(TelegramAPIError):
+        await bot.send_message(chat.id, msg)
+    text, markup = await home_view(session, chat)
+    await show(cb, text, markup)
+    await cb.answer(note)
 
 
 @router.callback_query(Menu.filter(F.a == "stats"))

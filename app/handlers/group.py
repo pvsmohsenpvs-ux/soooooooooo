@@ -11,7 +11,7 @@ from aiogram.types import CallbackQuery, ChatMemberUpdated, InlineKeyboardButton
 from app import db, moderation
 from app.callbacks import Cap, CapOk
 from app.config import Settings
-from app.features import FLOOD_LIMIT, FLOOD_WINDOW, deep_link, short_welcome, welcome_markup
+from app.features import FLOOD_LIMIT, FLOOD_WINDOW, deep_link, is_sleeping, short_welcome, welcome_markup
 from app.handlers import fun
 from app.models import Chat
 from app.services import STAFF_ROLES, audit, get_member, group_link, sync_admins, touch_member, upsert_chat
@@ -222,6 +222,11 @@ async def on_message(m: Message, bot: Bot, session, settings: Settings):
             asyncio.create_task(_delete_later(bot, m.chat.id, notice.message_id, 45))
             return
 
+    if is_sleeping(chat):  # ربات خوابیده؛ دستور ai کار نمی‌کند ولی به صاحبش می‌گوید رفته لالا
+        if fun.AI_RE.match(m.text or m.caption or "") and not fun._cool(("sleepmsg", m.chat.id, u.id), 10):
+            note = await m.reply("😴 ربات رفته لالا؛ فردا صبح بیدار می‌شه. شب بخیر 🌙")
+            asyncio.create_task(_delete_later(bot, m.chat.id, note.message_id, 15))
+        return
     if await fun.maybe_lookup(m, bot, session, settings.admin_ids):
         return
     await fun.maybe_trigger(m, bot)
