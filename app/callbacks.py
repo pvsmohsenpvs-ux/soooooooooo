@@ -15,4 +15,4 @@ class Cap(CallbackData, prefix="cap"):
 
 class AiMenu(CallbackData, prefix="ai"):
     u: int          # کاربری که منو را باز کرده (فقط او می‌تواند منو را ببندد)
-    a: str          # iq | gay | fem | me | board | rules | bans | roles | help | close | home | c_t | c_g | c_p | c_r | dice | coin | coin_h | coin_t
+    a: str          # iq | gay | fem | me | board | rules | bans | roles | help | close | home | c_t | c_g | c_p | c_r | coin | coin_h | coin_t | ttt | coins

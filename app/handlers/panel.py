@@ -12,6 +12,7 @@ from aiogram.types import (BotCommand, BotCommandScopeChat, CallbackQuery, Inlin
 from sqlalchemy import func, select
 
 from app import moderation
+from app.coins import START_COINS, get_wallet, reset_coins, top_members
 from app.callbacks import Menu
 from app.config import Settings
 from app.features import (AI_GUIDE, DEFAULT_RULES, announce_text, assignment_text, FLOOD_LIMIT, FLOOD_WINDOW, bd_markup, countdown_text, days_until_birthday,
@@ -24,16 +25,6 @@ from app.utils import LINE, bar, esc, fmt_left, fmt_minutes, jfmt, jparse, menti
 PAGE = 8
 ROLE_ICON = {"teacher": "🎓", "assistant": "🧑‍🏫", "student": "👤"}
 ROLE_NAME = {"teacher": "استاد", "assistant": "دستیار", "student": "دانشجو"}
-ACTION_LABEL = {
-    "warn": "⚠️ هشدار", "auto_mute": "🔇 سکوت خودکار", "mute": "🔇 سکوت", "unmute": "🔊 رفع سکوت",
-    "ban": "🚫 بن", "unban": "♻️ رفع بن", "clrw": "🧹 پاک‌کردن هشدار", "role": "🎓 تغییر نقش",
-    "announce": "📢 اطلاعیه", "asg_new": "📝 تکلیف جدید", "asg_del": "🗑 حذف تکلیف",
-    "asg_send": "📤 ارسال تکلیف", "settings": "⚙️ تنظیمات", "captcha_kick": "🤖 اخراج (کپچا)",
-    "cd_new": "⏳ شمارش معکوس جدید", "cd_post": "📤 ارسال شمارش معکوس", "cd_del": "🗑 حذف شمارش معکوس",
-    "bd_set": "🎂 ثبت تولد", "bd_inv": "📣 دعوت به ثبت تولد", "bd_del": "🗑 حذف تولد",
-    "auto_ban": "🚫 بن خودکار", "rules": "📜 ویرایش قوانین", "title": "🏷 تعیین لقب",
-}
-
 PANEL_BTN = "🎛 پنل مدیریت"
 MYBD_BTN = "🎂 تولد من"
 RULES_BTN = "📜 قوانین"
@@ -151,12 +142,29 @@ async def home_view(s, chat: Chat):
             f"🚫 بن‌شده‌ها: <b>{banned}</b>\n"
             f"{LINE}\n✨ یکی از بخش‌های زیر را انتخاب کنید:")
     return text, kb(
-        [btn("📊 آمار و گزارش", a="stats", c=cid), btn("👥 مدیریت اعضا", a="members", c=cid)],
-        [btn("📢 ارسال اطلاعیه", a="ann", c=cid), btn("📝 تکالیف کلاس", a="asg", c=cid)],
-        [btn("⏳ شمارش معکوس", a="cd", c=cid), btn("🎂 تولد بچه‌ها", a="bds", c=cid)],
-        [btn("🚫 بن‌شده‌ها", a="bans", c=cid), btn("🛡 تنظیمات گروه", a="set", c=cid)],
-        [btn("📜 گزارش فعالیت", a="log", c=cid), btn("🏠 فهرست گروه‌ها", a="chats")],
+        [btn("📝 تکالیف کلاس و ارسال اطلاعیه", a="grp", c=cid, v="class")],
+        [btn("👥 مدیریت اعضا، آمار و گزارش", a="grp", c=cid, v="mem")],
+        [btn("🪙 مدیریت سکه اعضا", a="coins", c=cid)],
+        [btn("🛡 تنظیمات گروه و فهرست گروه‌ها", a="grp", c=cid, v="set")],
     )
+
+
+def group_view(chat: Chat, key: str):
+    """زیرمنوی دسته‌بندی‌شدهٔ پنل."""
+    cid = chat.id
+    if key == "class":
+        title, rows = "📝 <b>تکالیف کلاس و اطلاعیه‌ها</b>", [
+            [btn("📝 تکالیف کلاس", a="asg", c=cid), btn("📢 ارسال اطلاعیه", a="ann", c=cid)],
+            [btn("⏳ شمارش معکوس", a="cd", c=cid), btn("🎂 تولد بچه‌ها", a="bds", c=cid)]]
+    elif key == "set":
+        title, rows = "🛡 <b>تنظیمات گروه و فهرست گروه‌ها</b>", [
+            [btn("🛡 تنظیمات گروه", a="set", c=cid)], [btn("🏠 فهرست گروه‌ها", a="chats")]]
+    else:
+        title, rows = "👥 <b>مدیریت اعضا، آمار و گزارش</b>", [
+            [btn("👥 مدیریت اعضا", a="members", c=cid), btn("📊 آمار و گزارش", a="stats", c=cid)],
+            [btn("🚫 بن‌شده‌ها", a="bans", c=cid)]]
+    rows.append([btn("🔙 بازگشت به منو", a="home", c=cid)])
+    return f"{title}\n{LINE}\n💬 <b>{esc(chat.title)}</b>\n\nیکی را انتخاب کنید 👇", kb(*rows)
 
 
 async def stats_view(s, chat: Chat):
@@ -347,20 +355,34 @@ def settings_view(chat: Chat):
         [btn("🔙 بازگشت به منو", a="home", c=c)])
 
 
-async def log_view(s, chat: Chat, page: int):
-    total = await count(s, AuditLog, AuditLog.chat_id == chat.id)
+# ---------- مدیریت سکهٔ اعضا ----------
+async def coins_view(s, chat: Chat, page: int):
+    total = await count(s, Member, Member.chat_id == chat.id)
     pages = max(1, -(-total // PAGE))
     page = max(0, min(page, pages - 1))
-    rows_db = (await s.scalars(select(AuditLog).where(AuditLog.chat_id == chat.id)
-                               .order_by(AuditLog.id.desc()).offset(page * PAGE).limit(PAGE))).all()
-    lines = []
-    for r in rows_db:
-        tgt = f" ← <code>{r.target_id}</code>" if r.target_id else ""
-        det = f" ({esc(r.details)})" if r.details else ""
-        lines.append(f"🕒 {jfmt(r.created_at)}\n👤 {esc(r.actor_name)}\n{ACTION_LABEL.get(r.action, r.action)}{tgt}{det}")
-    body = f"\n{LINE}\n".join(lines) or "هنوز گزارشی ثبت نشده است."
-    return (f"📜 <b>گزارش فعالیت‌ها</b>\n{LINE}\nکل رویدادها: <b>{total}</b>\n{LINE}\n{body}",
-            kb(pager("log", chat.id, page, pages), [btn("🔙 بازگشت به منو", a="home", c=chat.id)]))
+    rows_db = await top_members(s, chat.id, PAGE, offset=page * PAGE)
+    rows = [[btn(f"{ROLE_ICON.get(m.role, '👤')} {(m.full_name or str(m.user_id))[:22]} · 🪙{c}",
+                 a="coin_m", c=chat.id, u=m.user_id, p=page)] for m, c in rows_db]
+    rows += [pager("coins", chat.id, page, pages),
+             [btn(f"🔄 ریست سکهٔ همه به {START_COINS}", a="coin_all", c=chat.id)],
+             [btn("🔙 بازگشت به منو", a="home", c=chat.id)]]
+    text = (f"🪙 <b>مدیریت سکهٔ اعضا</b>\n{LINE}\nتعداد اعضای ثبت‌شده: <b>{total}</b>\n"
+            "مرتب‌شده بر اساس بیشترین سکه.\nروی هر عضو بزنید تا سکه‌اش را تغییر دهید 👇")
+    return text, kb(*rows)
+
+
+async def coin_member_view(s, chat: Chat, t: Member, page: int):
+    w = await get_wallet(s, chat.id, t.user_id)
+    c, u, p = chat.id, t.user_id, page
+    text = (f"🪙 <b>سکهٔ {esc(t.full_name or t.user_id)}</b>\n{LINE}\n"
+            f"💰 موجودی: <b>{w.coins}</b>\n\nیک گزینه را انتخاب کنید 👇")
+    return text, kb(
+        [btn("➖۱۰", a="coin_add", c=c, u=u, p=p, v="-10"), btn("➖۵", a="coin_add", c=c, u=u, p=p, v="-5"),
+         btn("➖۱", a="coin_add", c=c, u=u, p=p, v="-1")],
+        [btn("➕۱", a="coin_add", c=c, u=u, p=p, v="1"), btn("➕۵", a="coin_add", c=c, u=u, p=p, v="5"),
+         btn("➕۱۰", a="coin_add", c=c, u=u, p=p, v="10")],
+        [btn(f"🔄 برگرداندن به {START_COINS} سکه", a="coin_set", c=c, u=u, p=p, v=str(START_COINS))],
+        [btn("🔙 بازگشت به فهرست", a="coins", c=c, p=p)])
 
 
 # ---------- شروع و لغو ----------
@@ -537,11 +559,60 @@ async def stats(cb: CallbackQuery, callback_data: Menu, session):
     await cb.answer()
 
 
-@router.callback_query(Menu.filter(F.a == "log"))
-async def log(cb: CallbackQuery, callback_data: Menu, session):
-    text, markup = await log_view(session, await session.get(Chat, callback_data.c), callback_data.p)
+@router.callback_query(Menu.filter(F.a == "grp"))
+async def grp(cb: CallbackQuery, callback_data: Menu, session, state: FSMContext):
+    await state.clear()
+    text, markup = group_view(await session.get(Chat, callback_data.c), callback_data.v)
     await show(cb, text, markup)
     await cb.answer()
+
+
+@router.callback_query(Menu.filter(F.a == "coins"))
+async def coins(cb: CallbackQuery, callback_data: Menu, session, state: FSMContext):
+    await state.clear()
+    text, markup = await coins_view(session, await session.get(Chat, callback_data.c), callback_data.p)
+    await show(cb, text, markup)
+    await cb.answer()
+
+
+@router.callback_query(Menu.filter(F.a == "coin_m"))
+async def coin_member(cb: CallbackQuery, callback_data: Menu, session):
+    d = callback_data
+    chat, t = await session.get(Chat, d.c), await get_member(session, d.c, d.u)
+    if not t:
+        return await cb.answer("عضو پیدا نشد.", show_alert=True)
+    text, markup = await coin_member_view(session, chat, t, d.p)
+    await show(cb, text, markup)
+    await cb.answer()
+
+
+@router.callback_query(Menu.filter(F.a.in_({"coin_add", "coin_set"})))
+async def coin_change(cb: CallbackQuery, callback_data: Menu, session):
+    d = callback_data
+    chat, t = await session.get(Chat, d.c), await get_member(session, d.c, d.u)
+    if not t:
+        return await cb.answer("عضو پیدا نشد.", show_alert=True)
+    w = await get_wallet(session, d.c, d.u)
+    w.coins = max(0, w.coins + int(d.v)) if d.a == "coin_add" else max(0, int(d.v))
+    text, markup = await coin_member_view(session, chat, t, d.p)
+    await show(cb, text, markup)
+    await cb.answer(f"🪙 موجودی: {w.coins}")
+
+
+@router.callback_query(Menu.filter(F.a == "coin_all"))
+async def coin_all_ask(cb: CallbackQuery, callback_data: Menu):
+    c = callback_data.c
+    await show(cb, f"🔄 <b>ریست سکه‌ها</b>\n{LINE}\nسکهٔ همهٔ اعضای این گروه به <b>{START_COINS}</b> برگردانده شود؟",
+               kb([btn("✅ بله، ریست شود", a="coin_all_y", c=c)], [btn("❌ لغو", a="coins", c=c)]))
+    await cb.answer()
+
+
+@router.callback_query(Menu.filter(F.a == "coin_all_y"))
+async def coin_all_do(cb: CallbackQuery, callback_data: Menu, session):
+    await reset_coins(session, callback_data.c)
+    text, markup = await coins_view(session, await session.get(Chat, callback_data.c), 0)
+    await show(cb, text, markup)
+    await cb.answer(f"✅ سکهٔ همه به {START_COINS} برگشت.", show_alert=True)
 
 
 # ---------- تولد من (همهٔ کاربران) ----------

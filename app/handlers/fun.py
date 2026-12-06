@@ -60,7 +60,7 @@ def menu_markup(uid: int, view: str = "home") -> InlineKeyboardMarkup:
     if view == "tests":
         rows = [[b("🧠 تست IQ", "iq"), b("🌈 تست گی بودن", "gay")], [b("💅 تست فمبوی بودن", "fem")]]
     elif view == "games":
-        rows = [[b("🎲 تاس", "dice"), b("🪙 سکه", "coin")], [b("⭕ بازی دوز", "ttt"), b("🏆 نفرات برتر سکه", "coins")]]
+        rows = [[b("🪙 سکه", "coin"), b("⭕ بازی دوز", "ttt")], [b("🏆 نفرات برتر سکه", "coins")]]
     elif view == "profile":
         rows = [[b("👤 پروفایل من", "me"), b("🏆 لیدربورد فعالیت", "board")], [b("🏷 لقب و نقش بچه‌ها", "roles")]]
     elif view == "rules":
@@ -80,19 +80,21 @@ async def maybe_trigger(m: Message, bot: Bot) -> bool:
         return False
     question = mt.group(1).strip()
     u = m.from_user
+    with suppress(TelegramAPIError):  # پیام خود کاربر پاک می‌شود و فقط ربات جواب می‌دهد
+        await m.delete()
     if not question:
-        await m.reply(
+        await m.answer(
             f"🤖 <b>سلام {mention(u.id, u.full_name)}!</b>\n{LINE}\n"
             "من دستیار هوشمند کلاس هستم. یکی از دسته‌ها را انتخاب کن 👇",
             reply_markup=menu_markup(u.id))
         return True
 
     if _cool(("ask", m.chat.id, u.id), 15):
-        await m.reply("⏳ یک‌کم صبر کن؛ هر ۱۵ ثانیه یک سؤال می‌شود.")
+        await m.answer("⏳ یک‌کم صبر کن؛ هر ۱۵ ثانیه یک سؤال می‌شود.")
         return True
     day = (u.id, time.strftime("%Y-%m-%d"))
     if _ai_daily.get(day, 0) >= DAILY_AI_LIMIT:
-        await m.reply(f"📵 سقف امروزت ({DAILY_AI_LIMIT} سؤال) پر شده؛ فردا دوباره بپرس.")
+        await m.answer(f"📵 سقف امروزت ({DAILY_AI_LIMIT} سؤال) پر شده؛ فردا دوباره بپرس.")
         return True
     _ai_daily[day] = _ai_daily.get(day, 0) + 1
 
@@ -100,11 +102,12 @@ async def maybe_trigger(m: Message, bot: Bot) -> bool:
         await bot.send_chat_action(m.chat.id, "typing")
     ans = await ai.ask(question)
     if ans is None:
-        await m.reply("🤖 بخش هوش مصنوعی هنوز فعال نشده است. (ادمین باید کلید API را تنظیم کند.)")
+        await m.answer("🤖 بخش هوش مصنوعی هنوز فعال نشده است. (ادمین باید کلید API را تنظیم کند.)")
     elif ans == "ERR":
-        await m.reply("😵 الان نتوانستم جواب بدهم؛ چند لحظهٔ دیگر دوباره امتحان کن.")
+        await m.answer("😵 الان نتوانستم جواب بدهم؛ چند لحظهٔ دیگر دوباره امتحان کن.")
     else:
-        await m.reply(f"🤖 <b>پاسخ هوش مصنوعی</b>\n{LINE}\n{esc(ans)[:3500]}")
+        await m.answer(f"🤖 <b>پاسخ هوش مصنوعی</b>\n{LINE}\n"
+                       f"❓ {mention(u.id, u.full_name)}: {esc(question)[:300]}\n\n{esc(ans)[:3300]}")
     return True
 
 
@@ -128,16 +131,7 @@ def _percent_text(who: str, title: str, emoji: str, comments: list) -> str:
     return (f"{emoji} <b>{title}</b>\n{LINE}\n👤 {who}\n\nنتیجه: <b>{p}٪</b>\n{bar(p, 100)}\n\n{c}")
 
 
-DICE_C = {1: "یک؟! امروز شانس باهات یار نیست 😅", 2: "دو... بدک نیست، ولی می‌شه بهتر 😏",
-          3: "سه، متوسط رو به خوب 🙂", 4: "چهار! داری گرم می‌شی 🔥",
-          5: "پنج! یه ذره مونده به شاهکار 😎", 6: "شش آوردی! خوش‌شانس گروه 🍀✨"}
-DICE_FACES = "⚀⚁⚂⚃⚄⚅"
 COIN_SIDE = {"h": "شیر 🦁", "t": "خط ✍️"}
-
-
-def _dice_text(who: str) -> str:
-    n = random.randint(1, 6)
-    return f"🎲 <b>تاس</b>\n{LINE}\n👤 {who}\n\nعدد تو: <b>{n}</b> {DICE_FACES[n - 1]}\n\n{DICE_C[n]}"
 
 
 GAY_C = ["یخ‌ترین آدم گروهی داداش 🧊 اصلاً از این خبرا نیست!",
@@ -308,9 +302,7 @@ async def on_menu(cb: CallbackQuery, callback_data: AiMenu, bot: Bot, session):
         asyncio.create_task(_delete_later(bot, chat_id, sent.message_id, 300))
         await cb.answer()
         return await _drop_menu(cb)
-    if d.a == "dice":
-        text = _dice_text(who)
-    elif d.a == "iq":
+    if d.a == "iq":
         text = _iq_text(who)
     elif d.a == "gay":
         text = _percent_text(who, "تست گی بودن", "🌈", GAY_C)

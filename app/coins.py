@@ -60,14 +60,14 @@ async def get_wallet(s, chat_id: int, user_id: int) -> Wallet:
     return w
 
 
-async def top_members(s, chat_id: int, limit: int = 5) -> list:
+async def top_members(s, chat_id: int, limit: int = 5, offset: int = 0) -> list:
     """[(Member, coins)] مرتب‌شده بر اساس سکه؛ کسی که هنوز کیف پول ندارد ۱۰ سکه حساب می‌شود."""
     coins = func.coalesce(Wallet.coins, START_COINS)
     q = (select(Member, coins)
          .outerjoin(Wallet, (Wallet.chat_id == Member.chat_id) & (Wallet.user_id == Member.user_id))
          .where(Member.chat_id == chat_id)
          .order_by(coins.desc(), Member.messages.desc(), Member.id)
-         .limit(limit))
+         .offset(offset).limit(limit))
     return [(m, int(c)) for m, c in (await s.execute(q)).all()]
 
 

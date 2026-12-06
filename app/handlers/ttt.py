@@ -15,7 +15,7 @@ from app.coins import (ACTIVE, ENTRY_FEE, PRIZE, START_COINS, CoinMonth, TttGame
                        finish_game, get_game, get_wallet, refund_game, reset_coins, top_members)
 from app.features import deep_link, jtoday
 from app.models import Chat
-from app.services import touch_member
+from app.services import group_link, touch_member
 from app.utils import LINE, esc, mention, utcnow
 
 log = logging.getLogger(__name__)
@@ -47,7 +47,7 @@ def _cleanup_group_msg(bot: Bot, g: TttGame) -> None:
 
 
 # ---------- متن‌ها و دکمه‌ها ----------
-def board_markup(g: TttGame) -> InlineKeyboardMarkup:
+def board_markup(g: TttGame, back_link=None) -> InlineKeyboardMarkup:
     live = g.status == "play"
     rows = []
     for r in range(3):
@@ -58,6 +58,8 @@ def board_markup(g: TttGame) -> InlineKeyboardMarkup:
             data = Ttt(a="mv", g=g.id, i=i) if (live and ch == ".") else Ttt(a="x")
             row.append(InlineKeyboardButton(text=SYM.get(ch, "⬜"), callback_data=data.pack()))
         rows.append(row)
+    if back_link and g.status in ("done", "expired"):  # بعد از پایان بازی: برگشت به گروه
+        rows.append([InlineKeyboardButton(text="↩️ بازگشت به گروه", url=back_link)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -118,13 +120,16 @@ async def group_markup(bot: Bot, g: TttGame):
     return None
 
 
-async def push(bot: Bot, g: TttGame) -> None:
+async def push(bot: Bot, g: TttGame, session=None) -> None:
     """پیام بازی را برای هر دو بازیکن (چت خصوصی) و پیام گروه به‌روز می‌کند."""
+    link = None
+    if session is not None and g.status in ("done", "expired"):
+        link = await group_link(bot, session, g.chat_id)  # دکمهٔ بازگشت به گروه
     for uid, mid in ((g.p1, g.p1_msg), (g.p2, g.p2_msg)):
         if uid and mid:
             with suppress(TelegramAPIError):
                 await bot.edit_message_text(private_text(g, uid), chat_id=uid, message_id=mid,
-                                            reply_markup=board_markup(g))
+                                            reply_markup=board_markup(g, link))
     if g.group_msg:
         with suppress(TelegramAPIError):
             await bot.edit_message_text(group_text(g), chat_id=g.chat_id, message_id=g.group_msg,
@@ -177,14 +182,14 @@ async def on_join(cb: CallbackQuery, callback_data: Ttt, bot: Bot, session):
     if w1.coins < ENTRY_FEE:  # سازندهٔ چالش در این فاصله سکه‌اش را خرج کرده
         g.status, g.updated_at = "expired", utcnow()
         await session.flush()
-        await push(bot, g)
+        await push(bot, g, session)
         _cleanup_group_msg(bot, g)
         return await cb.answer("⌛ سازندهٔ چالش دیگر سکه ندارد؛ چالش بسته شد.", show_alert=True)
     w1.coins -= ENTRY_FEE
     w2.coins -= ENTRY_FEE
     g.p2, g.p2_name, g.status, g.updated_at = u.id, u.full_name, "wait", utcnow()
     await session.flush()
-    await push(bot, g)
+    await push(bot, g, session)
     await cb.answer("✅ بازی ساخته شد! دکمهٔ «ورود به بازی» را بزن.")
 
 
@@ -197,7 +202,7 @@ async def on_cancel(cb: CallbackQuery, callback_data: Ttt, bot: Bot, session):
         return await cb.answer("🔒 فقط کسی که چالش را ساخته می‌تواند آن را لغو کند.", show_alert=True)
     g.status, g.updated_at = "expired", utcnow()
     await session.flush()
-    await push(bot, g)
+    await push(bot, g, session)
     _cleanup_group_msg(bot, g)
     await cb.answer()
 
@@ -227,7 +232,7 @@ async def start_game(m: Message, command: CommandObject, bot: Bot, session):
     if g.status == "wait" and g.p1_msg and g.p2_msg:  # هر دو وارد شدند: بازی شروع می‌شود
         g.status, g.turn, g.updated_at = "play", 1, utcnow()
         await session.flush()
-        await push(bot, g)
+        await push(bot, g, session)
 
 
 @router.callback_query(Ttt.filter(F.a == "x"))
@@ -256,7 +261,7 @@ async def on_move(cb: CallbackQuery, callback_data: Ttt, bot: Bot, session):
     else:
         await finish_game(session, g, 0 if res == "draw" else int(res))
     await session.flush()
-    await push(bot, g)
+    await push(bot, g, session)
     if g.status == "done":
         _cleanup_group_msg(bot, g)
     await cb.answer()
@@ -281,9 +286,11 @@ async def check_games(bot: Bot) -> None:
                 continue
             changed.append(g)
         await s.commit()
-    for g in changed:
-        await push(bot, g)
-        _cleanup_group_msg(bot, g)
+    async with db.Session() as s2:
+        for g in changed:
+            await push(bot, g, s2)
+            _cleanup_group_msg(bot, g)
+        await s2.commit()
 
 
 async def monthly_reset(bot: Bot) -> None:
