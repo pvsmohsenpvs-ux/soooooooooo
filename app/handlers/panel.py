@@ -13,8 +13,9 @@ from sqlalchemy import func, select
 
 from app import moderation
 from app.coins import START_COINS, get_wallet, reset_coins, top_members
-from app.callbacks import Menu
+from app.callbacks import CapOk, Menu
 from app.config import Settings
+from app.handlers import group as group_mod
 from app.features import (AI_GUIDE, DEFAULT_RULES, announce_text, assignment_text, FLOOD_LIMIT, FLOOD_WINDOW, bd_markup, countdown_text, days_until_birthday,
                           fmt_bd, jtoday, parse_birthday, rules_text)
 from app.models import Assignment, AuditLog, Birthday, Chat, Countdown, Member
@@ -446,6 +447,16 @@ async def start(m: Message, command: CommandObject, bot: Bot, session, settings:
 
     if args == "help":  # دکمهٔ «راهنما» زیر پیام عضویت در گروه
         await m.answer(AI_GUIDE, reply_markup=main_keyboard(staff))
+        return
+
+    if args.startswith("cap_"):  # بعد از «من ربات نیستم» در گروه: تأیید نهایی داخل ربات
+        cid = _payload_chat(args, "cap_")
+        await m.answer(greet, reply_markup=main_keyboard(staff))
+        if not cid or (cid, uid) not in group_mod.pending:
+            return await m.answer("⌛ این تأیید دیگر فعال نیست. اگر هنوز نمی‌توانی در گروه پیام بدهی، دوباره به گروه ملحق شو.")
+        await m.answer("🛡 <b>تأیید هویت</b>\n━━━━━━━━━━━━━━━━\nدکمهٔ «✅ تأیید» را بزنید تا ثابت شود شما ربات نیستید.",
+                       reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                           InlineKeyboardButton(text="✅ تأیید", callback_data=CapOk(c=cid).pack())]]))
         return
 
     if args.startswith("w_"):  # قوانین فقط برای خود فرد (بعد از تأیید کپچا)

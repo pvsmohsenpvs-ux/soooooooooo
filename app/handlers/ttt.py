@@ -199,6 +199,11 @@ async def on_join(cb: CallbackQuery, callback_data: Ttt, bot: Bot, session):
     w2.coins -= ENTRY_FEE
     g.p2, g.p2_name, g.status, g.updated_at = u.id, u.full_name, "wait", utcnow()
     await session.flush()
+    # نفر اول: اگر قبلاً ربات را استارت کرده، بازی مستقیم برایش در ربات باز می‌شود (بدون نیاز به زدن دکمه)
+    with suppress(TelegramAPIError):
+        sent = await bot.send_message(g.p1, private_text(g, g.p1), reply_markup=board_markup(g))
+        g.p1_msg = sent.message_id
+    await session.flush()
     await push(bot, g, session)
     await open_bot(bot, cb, g)  # حریف مستقیم وارد ربات می‌شود
 

@@ -9,12 +9,12 @@ from aiogram.filters import Command
 from aiogram.types import CallbackQuery, ChatMemberUpdated, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from app import db, moderation
-from app.callbacks import Cap
+from app.callbacks import Cap, CapOk
 from app.config import Settings
 from app.features import FLOOD_LIMIT, FLOOD_WINDOW, deep_link, short_welcome, welcome_markup
 from app.handlers import fun
 from app.models import Chat
-from app.services import STAFF_ROLES, audit, get_member, sync_admins, touch_member, upsert_chat
+from app.services import STAFF_ROLES, audit, get_member, group_link, sync_admins, touch_member, upsert_chat
 from app.utils import esc, mention
 
 router = Router()
@@ -25,6 +25,7 @@ CAPTCHA_SECONDS = 120
 WELCOME_DELETE_SECONDS = 120  # پیام «به گروه ملحق شد» بعد از این مدت پاک می‌شود
 
 pending: dict = {}
+cap_msg: dict = {}   # (chat, user) -> شمارهٔ پیام کپچا در گروه
 _staff_cache: dict = {}
 _flood: dict = {}
 
@@ -101,6 +102,7 @@ async def _captcha_timeout(bot: Bot, chat_id: int, user_id: int, msg_id: int) ->
     except asyncio.CancelledError:
         return
     pending.pop((chat_id, user_id), None)
+    cap_msg.pop((chat_id, user_id), None)
     with suppress(TelegramAPIError):
         await moderation.ban(bot, chat_id, user_id)
         await moderation.unban(bot, chat_id, user_id)
@@ -134,6 +136,7 @@ async def on_join(m: Message, bot: Bot, session):
             f"سلام {mention(u.id, u.full_name)} 👋\n"
             f"برای فعال‌شدن عضویتت و دیدن قوانین، دکمهٔ زیر را بزن.\n"
             f"⏱ {CAPTCHA_SECONDS // 60} دقیقه فرصت داری؛ در غیر این صورت از گروه خارج می‌شوی.", reply_markup=markup)
+        cap_msg[(m.chat.id, u.id)] = sent.message_id
         pending[(m.chat.id, u.id)] = asyncio.create_task(
             _captcha_timeout(bot, m.chat.id, u.id, sent.message_id))
     with suppress(TelegramAPIError):
@@ -141,27 +144,51 @@ async def on_join(m: Message, bot: Bot, session):
 
 
 @router.callback_query(Cap.filter())
-async def on_captcha(cb: CallbackQuery, callback_data: Cap, bot: Bot, session):
+async def on_captcha(cb: CallbackQuery, callback_data: Cap, bot: Bot):
+    """«من ربات نیستم» در گروه: کاربر را به ربات می‌فرستد؛ تأیید نهایی داخل ربات انجام می‌شود."""
     if cb.from_user.id != callback_data.u:
         return await cb.answer("این دکمه برای تو نیست 🙂", show_alert=True)
     chat_id = cb.message.chat.id
+    if (chat_id, cb.from_user.id) not in pending:
+        return await cb.answer("⌛ زمان تأیید تمام شده؛ دوباره به گروه ملحق شو.", show_alert=True)
     try:
-        await moderation.unrestrict(bot, chat_id, cb.from_user.id)
+        await cb.answer(url=await deep_link(bot, f"cap_{chat_id}"))
+    except TelegramAPIError:
+        await cb.answer("🤖 برای ادامه، ربات را باز کن و Start بزن.", show_alert=True)
+
+
+@router.callback_query(CapOk.filter())
+async def on_captcha_ok(cb: CallbackQuery, callback_data: CapOk, bot: Bot, session):
+    """دکمهٔ «تأیید» داخل ربات: عضویت فعال می‌شود و دکمهٔ بازگشت به گروه نشان داده می‌شود."""
+    chat_id, uid = callback_data.c, cb.from_user.id
+    key = (chat_id, uid)
+    if key not in pending:
+        with suppress(TelegramAPIError):
+            await cb.message.edit_text("⌛ این تأیید دیگر فعال نیست. اگر هنوز نمی‌توانی در گروه پیام بدهی، دوباره به گروه ملحق شو.",
+                                       reply_markup=None)
+        return await cb.answer("⌛ زمان تأیید تمام شده.", show_alert=True)
+    try:
+        await moderation.unrestrict(bot, chat_id, uid)
     except TelegramAPIError:
         return await cb.answer("❌ خطا؛ به ادمین خبر بده.", show_alert=True)
-    task = pending.pop((chat_id, cb.from_user.id), None)
+    task = pending.pop(key, None)
     if task:
         task.cancel()
-    await upsert_chat(session, chat_id, cb.message.chat.title or "")
+    mid = cap_msg.pop(key, None)
+    if mid:
+        with suppress(TelegramAPIError):
+            await bot.delete_message(chat_id, mid)  # پیام کپچا از گروه پاک می‌شود
     with suppress(TelegramAPIError):
-        await cb.message.delete()  # پیام کپچا پاک می‌شود
-    sent = await bot.send_message(chat_id, short_welcome(mention(cb.from_user.id, cb.from_user.full_name)),
-                                  reply_markup=await welcome_markup(bot, chat_id))
-    asyncio.create_task(_delete_later(bot, chat_id, sent.message_id, WELCOME_DELETE_SECONDS))
-    try:  # قوانین فقط برای خود فرد: ربات در خصوصی باز می‌شود
-        await cb.answer(url=await deep_link(bot, f"w_{chat_id}"))
-    except TelegramAPIError:
-        await cb.answer("✅ تأیید شد؛ خوش آمدی!")
+        sent = await bot.send_message(chat_id, short_welcome(mention(uid, cb.from_user.full_name)),
+                                      reply_markup=await welcome_markup(bot, chat_id))
+        asyncio.create_task(_delete_later(bot, chat_id, sent.message_id, WELCOME_DELETE_SECONDS))
+    link = await group_link(bot, session, chat_id)
+    markup = (InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="↩️ بازگشت به گروه", url=link)]])
+              if link else None)
+    with suppress(TelegramAPIError):
+        await cb.message.edit_text("✅ <b>تأیید شد</b>\n━━━━━━━━━━━━━━━━\n"
+                                   "ثابت شد که ربات نیستی؛ عضویتت فعال شد 🎉", reply_markup=markup)
+    await cb.answer("✅ تأیید شد!")
 
 
 # ---------- ضد اسپم + ثبت فعالیت ----------
