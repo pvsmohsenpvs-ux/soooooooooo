@@ -483,11 +483,9 @@ async def start(m: Message, command: CommandObject, bot: Bot, session, settings:
         return
 
     hint = ("برای مدیریت از دکمه‌های پایین صفحه استفاده کنید." if staff
-            else "برای ثبت تولد، دیدن قوانین و راهنما از دکمه‌های پایین صفحه استفاده کن.")
+            else "چه کاری از دستم برمیاد؟ 😊\nاز دکمه‌های پایین صفحه استفاده کن:\n"
+                 "🎂 ثبت تولد\n🪙 دیدن سکه‌هات\n📜 قوانین گروه\n📖 راهنما")
     await m.answer(f"{greet}\n\n{hint}", reply_markup=main_keyboard(staff))
-    if not staff and await session.get(Birthday, uid):
-        text, markup = await bd_status(bot, session, uid)
-        await m.answer(text, reply_markup=markup)
 
 
 @router.message(Command("panel"))
