@@ -25,6 +25,7 @@ OPEN_TIMEOUT = 300    # چالشی که حریف نداشته باشد (ثانی
 WAIT_TIMEOUT = 300    # مهلت ورود هر دو بازیکن به ربات (ثانیه)
 MOVE_TIMEOUT = 180    # مهلت هر حرکت (ثانیه)؛ بعد از آن حریف برنده می‌شود
 SYM = {"1": "❌", "2": "⭕"}
+CHEAT_TURN = 3   # نوبت حرکت دوم (چیت مالک در بازی با ربات)
 MEDALS = ["🥇", "🥈", "🥉", "4️⃣", "5️⃣"]
 LEVEL_NAME = {"easy": "😌 راحت", "normal": "🙂 نرمال", "hard": "😈 سخت", "iran": "🇮🇷 ایران مود"}
 
@@ -97,6 +98,8 @@ def _private_text_bot(g: TttGame) -> str:
         tail = "⏳ بازی آماده است..."
     elif g.status == "play":
         tail = f"🟢 نوبت توست؛ یک خانه را انتخاب کن.\n⏱ برای هر حرکت {MOVE_TIMEOUT // 60} دقیقه وقت داری."
+        if g.turn == CHEAT_TURN:
+            tail = "😎 یه حرکت دیگه هم بزن!\n" + tail
         if g.bot_level == "iran" and g.board.count("2") > g.board.count("1"):
             tail = "😈 ایران مود: ربات یه حرکت اضافه زد!\n" + tail
     elif g.status == "done":
@@ -310,18 +313,21 @@ async def on_move(cb: CallbackQuery, callback_data: Ttt, bot: Bot, session):
     if u.id not in (g.p1, g.p2):
         return await cb.answer("🚫 تو بازیکن این بازی نیستی.", show_alert=True)
     me = 1 if u.id == g.p1 else 2
-    if g.turn != me:
+    if g.turn != me and not (g.bot_level and g.turn == CHEAT_TURN):
         return await cb.answer("⏳ نوبت تو نیست!")
     i = callback_data.i
     if not 0 <= i < 9 or g.board[i] != ".":
         return await cb.answer("این خانه پر است!")
     g.board = g.board[:i] + str(me) + g.board[i + 1:]
     res = check_winner(g.board)
-    if res is None and g.bot_level:  # نوبت ربات
-        g.board, res = bot_play(g.board, g.bot_level)
-    if res is None:
-        g.turn, g.updated_at = (1 if g.bot_level else 3 - me), utcnow()
+    if res is None and g.bot_level and g.turn == 1 and u.id == _owner_id():
+        g.turn, g.updated_at = CHEAT_TURN, utcnow()  # چیت مالک: حرکت دوم قبل از نوبت ربات
     else:
+        if res is None and g.bot_level:  # نوبت ربات
+            g.board, res = bot_play(g.board, g.bot_level)
+        if res is None:
+            g.turn, g.updated_at = (1 if g.bot_level else 3 - me), utcnow()
+    if res is not None:
         await finish_game(session, g, 0 if res == "draw" else int(res))
     await session.flush()
     await push(bot, g, session)
@@ -339,6 +345,10 @@ REPORT_MAX_SENDS = 10
 
 class MonthAck(CallbackData, prefix="mack"):
     r: int      # شمارهٔ گزارش
+
+
+def _owner_id():
+    return config.load().owner_id
 
 
 def _admin_ids() -> list:
@@ -426,7 +436,7 @@ async def check_games(bot: Bot) -> None:
             elif g.status == "wait" and age > WAIT_TIMEOUT:
                 await refund_game(s, g)
             elif g.status == "play" and age > MOVE_TIMEOUT:
-                await finish_game(s, g, 3 - g.turn)  # کسی که نوبتش بود حرکت نکرد
+                await finish_game(s, g, 2 if g.bot_level else 3 - g.turn)  # کسی که نوبتش بود حرکت نکرد
             else:
                 continue
             changed.append(g)
