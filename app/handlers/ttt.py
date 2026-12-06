@@ -29,7 +29,7 @@ MEDALS = ["🥇", "🥈", "🥉", "4️⃣", "5️⃣"]
 
 
 class Ttt(CallbackData, prefix="ttt"):
-    a: str          # join | cancel | mv | x
+    a: str          # join | cancel | enter | mv | x
     g: int = 0      # شمارهٔ بازی
     i: int = 0      # خانهٔ انتخاب‌شده (۰ تا ۸)
 
@@ -96,7 +96,7 @@ def group_text(g: TttGame) -> str:
                 "هر کس می‌خواهد بازی کند، دکمهٔ زیر را بزند 👇")
     if g.status == "wait":
         return (f"🎮 <b>بازی دوز آماده شد</b>\n{LINE}\n❌ {p1}\n⭕ {p2}\n\n"
-                f"🚀 بازیکنان در حال ورود به ربات هستند؛ بازی با ورود هر دو نفر شروع می‌شود.\n"
+                f"🚀 حریف پیدا شد! هر دو نفر دکمهٔ «ورود به بازی» را بزنید تا وارد ربات شوید؛ بازی با ورود هر دو شروع می‌شود.\n"
                 f"⏱ اگر تا {WAIT_TIMEOUT // 60} دقیقه وارد ربات نشوند، بازی لغو و سکه‌ها برگردانده می‌شود.")
     if g.status == "play":
         return f"🎮 <b>بازی دوز</b>\n{LINE}\n❌ {p1}\n⭕ {p2}\n\n⚔️ در حال بازی داخل ربات..."
@@ -116,7 +116,10 @@ async def group_markup(bot: Bot, g: TttGame):
         return InlineKeyboardMarkup(inline_keyboard=[[
             InlineKeyboardButton(text="✋ قبول چالش", callback_data=Ttt(a="join", g=g.id).pack()),
             InlineKeyboardButton(text="✖️ لغو", callback_data=Ttt(a="cancel", g=g.id).pack())]])
-    return None  # بعد از قبول چالش دکمه‌ای در گروه نمی‌ماند؛ بازیکنان مستقیم وارد ربات می‌شوند
+    if g.status == "wait":  # حریف پیدا شد: هر دو بازیکن با این دکمه وارد ربات می‌شوند
+        return InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="🎮 ورود به بازی", callback_data=Ttt(a="enter", g=g.id).pack())]])
+    return None
 
 
 async def push(bot: Bot, g: TttGame, session=None) -> None:
@@ -159,7 +162,7 @@ async def challenge(bot: Bot, session, cb: CallbackQuery) -> bool:
     await session.flush()
     sent = await bot.send_message(chat_id, group_text(g), reply_markup=await group_markup(bot, g))
     g.group_msg = sent.message_id
-    await open_bot(bot, cb, g)  # سازندهٔ چالش در ربات منتظر حریف می‌ماند
+    await cb.answer("⭕ چالش ساخته شد؛ همین‌جا در گروه منتظر حریف بمان 👀")  # تا پیدا شدن حریف در گروه می‌ماند
     return True
 
 
@@ -198,6 +201,16 @@ async def on_join(cb: CallbackQuery, callback_data: Ttt, bot: Bot, session):
     await session.flush()
     await push(bot, g, session)
     await open_bot(bot, cb, g)  # حریف مستقیم وارد ربات می‌شود
+
+
+@router.callback_query(Ttt.filter(F.a == "enter"))
+async def on_enter(cb: CallbackQuery, callback_data: Ttt, bot: Bot, session):
+    g = await get_game(session, callback_data.g)
+    if not g or g.status not in ("wait", "play"):
+        return await cb.answer("⌛ این بازی دیگر فعال نیست.", show_alert=True)
+    if cb.from_user.id not in (g.p1, g.p2):
+        return await cb.answer("🚫 تو بازیکن این بازی نیستی.", show_alert=True)
+    await open_bot(bot, cb, g)
 
 
 @router.callback_query(Ttt.filter(F.a == "cancel"))
