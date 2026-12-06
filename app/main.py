@@ -11,7 +11,7 @@ from aiogram.types import BotCommandScopeAllPrivateChats, BotCommandScopeChat
 
 from app import config, db, scheduler
 from app.features import parse_birthday
-from app.handlers import fun, group, panel
+from app.handlers import fun, group, panel, ttt
 from app.middlewares import DbSession
 from app.models import Birthday
 
@@ -39,6 +39,7 @@ async def main() -> None:
     dp = Dispatcher(storage=MemoryStorage())
     dp["settings"] = settings
     dp.update.outer_middleware(DbSession(db.Session))
+    dp.include_router(ttt.router)
     dp.include_router(panel.router)
     dp.include_router(fun.router)
     dp.include_router(group.router)

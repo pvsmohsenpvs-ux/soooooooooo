@@ -12,6 +12,7 @@ from sqlalchemy import func, select
 
 from app import ai
 from app.callbacks import AiMenu
+from app.handlers import ttt
 from app.models import Birthday, Chat, Member
 from app.features import AI_GUIDE, fmt_bd, rules_text
 from app.services import get_member, touch_member
@@ -59,7 +60,7 @@ def menu_markup(uid: int, view: str = "home") -> InlineKeyboardMarkup:
     if view == "tests":
         rows = [[b("🧠 تست IQ", "iq"), b("🌈 تست گی بودن", "gay")], [b("💅 تست فمبوی بودن", "fem")]]
     elif view == "games":
-        rows = [[b("🎲 تاس", "dice"), b("🪙 سکه", "coin")]]
+        rows = [[b("🎲 تاس", "dice"), b("🪙 سکه", "coin")], [b("⭕ بازی دوز", "ttt"), b("🏆 نفرات برتر سکه", "coins")]]
     elif view == "profile":
         rows = [[b("👤 پروفایل من", "me"), b("🏆 لیدربورد فعالیت", "board")], [b("🏷 لقب و نقش بچه‌ها", "roles")]]
     elif view == "rules":
@@ -265,6 +266,9 @@ async def on_menu(cb: CallbackQuery, callback_data: AiMenu, bot: Bot, session):
     if d.a == "board":  # لیدربورد به‌صورت پاپ‌آپ؛ منو بعد از انتخاب پاک می‌شود
         await cb.answer(await _board_alert(session, chat_id), show_alert=True)
         return await _drop_menu(cb)
+    if d.a == "coins":  # نفرات برتر سکه (پاپ‌آپ)
+        await cb.answer(await ttt.coins_alert(session, chat_id, u), show_alert=True)
+        return await _drop_menu(cb)
 
     if d.a in ("rules", "bans", "help"):  # نمایش برای همهٔ گروه؛ محدودیت زمانی برای جلوگیری از شلوغی
         if _cool((d.a, chat_id), 20):
@@ -290,6 +294,10 @@ async def on_menu(cb: CallbackQuery, callback_data: AiMenu, bot: Bot, session):
         asyncio.create_task(_delete_later(bot, chat_id, sent.message_id, 120))
         await cb.answer()
         return await _drop_menu(cb)
+    if d.a == "ttt":  # چالش بازی دوز؛ خود بازی داخل چت خصوصی ربات انجام می‌شود
+        if await ttt.challenge(bot, session, cb):
+            await _drop_menu(cb)
+        return
     who = mention(u.id, u.full_name)
     if d.a == "coin":  # از کاربر می‌پرسد شیر یا خط
         sent = await bot.send_message(
