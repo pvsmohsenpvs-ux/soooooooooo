@@ -84,10 +84,12 @@ async def maybe_trigger(m: Message, bot: Bot) -> bool:
     with suppress(TelegramAPIError):  # پیام خود کاربر پاک می‌شود و فقط ربات جواب می‌دهد
         await m.delete()
     if not question:
-        await m.answer(
+        sent = await m.answer(
             f"🤖 <b>سلام {mention(u.id, u.full_name)}!</b>\n{LINE}\n"
             "من دستیار هوشمند کلاس هستم. یکی از دسته‌ها را انتخاب کن 👇",
             reply_markup=menu_markup(u.id))
+        # اگر صاحب منو تا ۵ دقیقه از قابلیتی استفاده نکرد، پیام منو پاک می‌شود
+        asyncio.create_task(_delete_later(bot, m.chat.id, sent.message_id, 300))
         return True
 
     if _cool(("ask", m.chat.id, u.id), 15):
