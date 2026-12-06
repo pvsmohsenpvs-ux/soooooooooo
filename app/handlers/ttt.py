@@ -29,7 +29,7 @@ MEDALS = ["🥇", "🥈", "🥉", "4️⃣", "5️⃣"]
 
 
 class Ttt(CallbackData, prefix="ttt"):
-    a: str          # join | cancel | enter | mv | x
+    a: str          # join | cancel | mv | x
     g: int = 0      # شمارهٔ بازی
     i: int = 0      # خانهٔ انتخاب‌شده (۰ تا ۸)
 
@@ -118,7 +118,7 @@ async def group_markup(bot: Bot, g: TttGame):
             InlineKeyboardButton(text="✖️ لغو", callback_data=Ttt(a="cancel", g=g.id).pack())]])
     if g.status == "wait":  # حریف پیدا شد: هر دو بازیکن با این دکمه وارد ربات می‌شوند
         return InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text="🎮 ورود به بازی", callback_data=Ttt(a="enter", g=g.id).pack())]])
+            InlineKeyboardButton(text="🎮 ورود به بازی", url=await deep_link(bot, f"ttt_{g.id}"))]])
     return None
 
 
@@ -139,14 +139,6 @@ async def push(bot: Bot, g: TttGame, session=None) -> None:
 
 
 # ---------- منوی ai داخل گروه ----------
-async def open_bot(bot: Bot, cb: CallbackQuery, g: TttGame) -> None:
-    """کاربر را مستقیم به چت ربات می‌برد (بدون دکمهٔ «ورود به بازی»)."""
-    try:
-        await cb.answer(url=await deep_link(bot, f"ttt_{g.id}"))
-    except TelegramAPIError:
-        await cb.answer("🎮 برای بازی، ربات را باز کن و Start بزن.", show_alert=True)
-
-
 async def challenge(bot: Bot, session, cb: CallbackQuery) -> bool:
     """دکمهٔ «بازی دوز» در منوی بازی‌ها. True یعنی چالش ساخته شد."""
     u, chat_id = cb.from_user, cb.message.chat.id
@@ -199,23 +191,8 @@ async def on_join(cb: CallbackQuery, callback_data: Ttt, bot: Bot, session):
     w2.coins -= ENTRY_FEE
     g.p2, g.p2_name, g.status, g.updated_at = u.id, u.full_name, "wait", utcnow()
     await session.flush()
-    # نفر اول: اگر قبلاً ربات را استارت کرده، بازی مستقیم برایش در ربات باز می‌شود (بدون نیاز به زدن دکمه)
-    with suppress(TelegramAPIError):
-        sent = await bot.send_message(g.p1, private_text(g, g.p1), reply_markup=board_markup(g))
-        g.p1_msg = sent.message_id
-    await session.flush()
     await push(bot, g, session)
-    await open_bot(bot, cb, g)  # حریف مستقیم وارد ربات می‌شود
-
-
-@router.callback_query(Ttt.filter(F.a == "enter"))
-async def on_enter(cb: CallbackQuery, callback_data: Ttt, bot: Bot, session):
-    g = await get_game(session, callback_data.g)
-    if not g or g.status not in ("wait", "play"):
-        return await cb.answer("⌛ این بازی دیگر فعال نیست.", show_alert=True)
-    if cb.from_user.id not in (g.p1, g.p2):
-        return await cb.answer("🚫 تو بازیکن این بازی نیستی.", show_alert=True)
-    await open_bot(bot, cb, g)
+    await cb.answer("✅ چالش قبول شد! دکمهٔ «🎮 ورود به بازی» را بزن تا وارد ربات شوی.", show_alert=True)
 
 
 @router.callback_query(Ttt.filter(F.a == "cancel"))
