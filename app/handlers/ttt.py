@@ -10,13 +10,13 @@ from aiogram.filters.callback_data import CallbackData
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 from sqlalchemy import select
 
-from app import db
-from app.coins import (ACTIVE, ENTRY_FEE, PRIZE, START_COINS, CoinMonth, TttGame, active_game, check_winner,
-                       finish_game, get_game, get_wallet, refund_game, reset_coins, top_members)
+from app import config, db
+from app.coins import (ACTIVE, ENTRY_FEE, PRIZE, START_COINS, CoinMonth, MonthlyReport, TttGame, active_game,
+                       check_winner, finish_game, get_game, get_wallet, refund_game, reset_coins, top_members)
 from app.features import deep_link, jtoday
 from app.models import Chat
 from app.services import group_link, touch_member
-from app.utils import LINE, esc, mention, utcnow
+from app.utils import LINE, esc, jfmt, mention, utcnow
 
 log = logging.getLogger(__name__)
 router = Router()
@@ -65,9 +65,11 @@ def board_markup(g: TttGame, back_link=None) -> InlineKeyboardMarkup:
 
 def private_text(g: TttGame, viewer: int) -> str:
     me = 1 if viewer == g.p1 else 2
-    head = (f"⭕ <b>بازی دوز</b>\n{LINE}\n❌ {esc(g.p1_name)}\n⭕ {esc(g.p2_name)}\n"
+    head = (f"⭕ <b>بازی دوز</b>\n{LINE}\n❌ {esc(g.p1_name)}\n⭕ {esc(g.p2_name) if g.p2_name else '—'}\n"
             f"💰 جایزهٔ برنده: {PRIZE} سکه\n\n")
-    if g.status == "wait":
+    if g.status == "open":
+        tail = "⏳ منتظر هستیم یکی از اعضای گروه چالش را قبول کند..."
+    elif g.status == "wait":
         tail = "⏳ منتظر ورود حریف به ربات هستیم..."
     elif g.status == "play":
         tail = (("🟢 نوبت توست؛ یک خانه را انتخاب کن." if g.turn == me else "⏳ نوبت حریف است...")
@@ -81,7 +83,7 @@ def private_text(g: TttGame, viewer: int) -> str:
         else:
             tail = "⌛ وقتت تمام شد و باختی." if timed_out else "😔 این بار باختی؛ دوباره امتحان کن."
     else:
-        tail = "⌛ بازی شروع نشد و لغو شد؛ سکه‌ات برگشت."
+        tail = "⌛ بازی شروع نشد و لغو شد؛ سکه‌ات برگشت." if g.p2 else "⌛ این چالش لغو شد."
     return head + tail
 
 
@@ -93,9 +95,9 @@ def group_text(g: TttGame) -> str:
                 f"💰 ورود: {ENTRY_FEE} سکه برای هر نفر | جایزهٔ برنده: {PRIZE} سکه\n\n"
                 "هر کس می‌خواهد بازی کند، دکمهٔ زیر را بزند 👇")
     if g.status == "wait":
-        return (f"🎮 <b>بازی دوز شروع شد</b>\n{LINE}\n❌ {p1}\n⭕ {p2}\n\n"
-                f"هر دو نفر دکمهٔ زیر را بزنید و داخل ربات بازی کنید 👇\n"
-                f"⏱ اگر تا {WAIT_TIMEOUT // 60} دقیقه وارد ربات نشوید، بازی لغو و سکه‌ها برگردانده می‌شود.")
+        return (f"🎮 <b>بازی دوز آماده شد</b>\n{LINE}\n❌ {p1}\n⭕ {p2}\n\n"
+                f"🚀 بازیکنان در حال ورود به ربات هستند؛ بازی با ورود هر دو نفر شروع می‌شود.\n"
+                f"⏱ اگر تا {WAIT_TIMEOUT // 60} دقیقه وارد ربات نشوند، بازی لغو و سکه‌ها برگردانده می‌شود.")
     if g.status == "play":
         return f"🎮 <b>بازی دوز</b>\n{LINE}\n❌ {p1}\n⭕ {p2}\n\n⚔️ در حال بازی داخل ربات..."
     if g.status == "done":
@@ -114,10 +116,7 @@ async def group_markup(bot: Bot, g: TttGame):
         return InlineKeyboardMarkup(inline_keyboard=[[
             InlineKeyboardButton(text="✋ قبول چالش", callback_data=Ttt(a="join", g=g.id).pack()),
             InlineKeyboardButton(text="✖️ لغو", callback_data=Ttt(a="cancel", g=g.id).pack())]])
-    if g.status in ("wait", "play"):
-        return InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text="🎮 ورود به بازی", url=await deep_link(bot, f"ttt_{g.id}"))]])
-    return None
+    return None  # بعد از قبول چالش دکمه‌ای در گروه نمی‌ماند؛ بازیکنان مستقیم وارد ربات می‌شوند
 
 
 async def push(bot: Bot, g: TttGame, session=None) -> None:
@@ -137,6 +136,14 @@ async def push(bot: Bot, g: TttGame, session=None) -> None:
 
 
 # ---------- منوی ai داخل گروه ----------
+async def open_bot(bot: Bot, cb: CallbackQuery, g: TttGame) -> None:
+    """کاربر را مستقیم به چت ربات می‌برد (بدون دکمهٔ «ورود به بازی»)."""
+    try:
+        await cb.answer(url=await deep_link(bot, f"ttt_{g.id}"))
+    except TelegramAPIError:
+        await cb.answer("🎮 برای بازی، ربات را باز کن و Start بزن.", show_alert=True)
+
+
 async def challenge(bot: Bot, session, cb: CallbackQuery) -> bool:
     """دکمهٔ «بازی دوز» در منوی بازی‌ها. True یعنی چالش ساخته شد."""
     u, chat_id = cb.from_user, cb.message.chat.id
@@ -152,7 +159,7 @@ async def challenge(bot: Bot, session, cb: CallbackQuery) -> bool:
     await session.flush()
     sent = await bot.send_message(chat_id, group_text(g), reply_markup=await group_markup(bot, g))
     g.group_msg = sent.message_id
-    await cb.answer()
+    await open_bot(bot, cb, g)  # سازندهٔ چالش در ربات منتظر حریف می‌ماند
     return True
 
 
@@ -190,7 +197,7 @@ async def on_join(cb: CallbackQuery, callback_data: Ttt, bot: Bot, session):
     g.p2, g.p2_name, g.status, g.updated_at = u.id, u.full_name, "wait", utcnow()
     await session.flush()
     await push(bot, g, session)
-    await cb.answer("✅ بازی ساخته شد! دکمهٔ «ورود به بازی» را بزن.")
+    await open_bot(bot, cb, g)  # حریف مستقیم وارد ربات می‌شود
 
 
 @router.callback_query(Ttt.filter(F.a == "cancel"))
@@ -215,7 +222,7 @@ async def start_game(m: Message, command: CommandObject, bot: Bot, session):
     except ValueError:
         return await m.answer("❌ لینک بازی معتبر نیست.")
     g = await get_game(session, gid, lock=True)
-    if not g or g.status not in ("wait", "play"):
+    if not g or g.status not in ("open", "wait", "play"):
         return await m.answer("⌛ این بازی دیگر فعال نیست.")
     uid = m.from_user.id
     if uid not in (g.p1, g.p2):
@@ -267,6 +274,88 @@ async def on_move(cb: CallbackQuery, callback_data: Ttt, bot: Bot, session):
     await cb.answer()
 
 
+# ---------- گزارش ماهانهٔ نفر اول سکه‌ها برای ادمین ----------
+MONTHS = ["فروردین", "اردیبهشت", "خرداد", "تیر", "مرداد", "شهریور",
+          "مهر", "آبان", "آذر", "دی", "بهمن", "اسفند"]
+REPORT_REMIND_EVERY = 12 * 3600   # تا وقتی تأیید نشده، هر ۱۲ ساعت یادآوری
+REPORT_MAX_SENDS = 10
+
+
+class MonthAck(CallbackData, prefix="mack"):
+    r: int      # شمارهٔ گزارش
+
+
+def _admin_ids() -> list:
+    return sorted(config.load().admin_ids)
+
+
+def month_label(ym: str) -> str:
+    try:
+        y, m = ym.split("/")
+        return f"{MONTHS[int(m) - 1]} {y}"
+    except (ValueError, IndexError):
+        return ym
+
+
+def report_summary(chat, ym: str, top: list) -> str:
+    w, wc = top[0]
+    uname = f" (@{esc(w.username)})" if w.username else ""
+    others = "\n".join(f"{MEDALS[i]} {esc(m.full_name or m.user_id)} — <b>{c}</b> سکه"
+                       for i, (m, c) in enumerate(top[:3]))
+    return (f"🏆 ❖ <b>گزارش ماهانهٔ بازی دوز</b> ❖\n✦━━━━━━━━━━━━━━━━✦\n"
+            f"💬 گروه: <b>{esc(chat.title)}</b>\n🗓 ماه: <b>{month_label(ym)}</b>\n\n"
+            f"🥇 <b>نفر اول سکه‌ها</b>\n"
+            f"▸ 👤 {mention(w.user_id, w.full_name or str(w.user_id))}{uname}\n"
+            f"▸ 🆔 <code>{w.user_id}</code>\n"
+            f"▸ 🪙 سکه: <b>{wc}</b>\n\n"
+            f"📊 <b>سه نفر برتر</b>\n{others}\n"
+            f"✦━━━━━━━━━━━━━━━━✦\n"
+            f"🎁 یادآوری: برای نفر اول جایزه (۱۰ گیگ کانفیگ) ثبت کن.\n"
+            f"👇 بعد از خواندن، دکمهٔ تأیید را بزن تا یادآوری‌ها متوقف شود.")
+
+
+def report_markup(report_id: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="✅ خواندم و تأیید می‌کنم", callback_data=MonthAck(r=report_id).pack())]])
+
+
+async def send_report(bot: Bot, r: MonthlyReport, reminder: bool = False) -> None:
+    text = (("🔔 <b>یادآوری:</b> این گزارش هنوز تأیید نشده است.\n\n" if reminder else "") + r.summary)
+    for admin_id in _admin_ids():
+        try:
+            await bot.send_message(admin_id, text, reply_markup=report_markup(r.id))
+        except TelegramAPIError as e:
+            log.warning("monthly report to admin %s failed: %s", admin_id, e)
+
+
+@router.callback_query(MonthAck.filter())
+async def on_report_ack(cb: CallbackQuery, callback_data: MonthAck, session):
+    if cb.from_user.id not in _admin_ids():
+        return await cb.answer("⛔ فقط ادمین می‌تواند این گزارش را تأیید کند.", show_alert=True)
+    r = await session.get(MonthlyReport, callback_data.r)
+    if r is None:
+        return await cb.answer("گزارش پیدا نشد.", show_alert=True)
+    if not r.acked:
+        r.acked, r.acked_by, r.acked_at = True, cb.from_user.id, utcnow()
+    with suppress(TelegramAPIError):
+        await cb.message.edit_text(f"{r.summary}\n\n✅ <b>خواندن تأیید شد</b> — {jfmt(r.acked_at)}", reply_markup=None)
+    await cb.answer("✅ تأیید شد؛ یادآوری‌ها متوقف شد.")
+
+
+async def remind_reports(bot: Bot) -> None:
+    """گزارش‌های تأییدنشده هر ۱۲ ساعت دوباره برای ادمین فرستاده می‌شوند (حداکثر ۱۰ بار)."""
+    now = utcnow()
+    async with db.Session() as s:
+        rows = (await s.scalars(select(MonthlyReport).where(
+            MonthlyReport.acked.is_(False), MonthlyReport.sends < REPORT_MAX_SENDS))).all()
+        for r in rows:
+            if (now - r.last_sent).total_seconds() < REPORT_REMIND_EVERY:
+                continue
+            r.sends, r.last_sent = r.sends + 1, now
+            await send_report(bot, r, reminder=True)
+        await s.commit()
+
+
 # ---------- کارهای زمان‌بندی‌شده (از scheduler.py صدا زده می‌شوند) ----------
 async def check_games(bot: Bot) -> None:
     """چالش بی‌حریف و بازی شروع‌نشده لغو (و سکه‌ها برگردانده) می‌شود؛ کسی که حرکت نکند می‌بازد."""
@@ -306,9 +395,18 @@ async def monthly_reset(bot: Bot) -> None:
             if cm.ym == ym:
                 continue
             top = await top_members(s, chat.id, 5)
+            report = None
+            if top and top[0][1] > START_COINS:  # نفر اولی که واقعاً سکه‌ای بیشتر از سکهٔ اولیه گرفته
+                w, wc = top[0]
+                report = MonthlyReport(chat_id=chat.id, ym=cm.ym, winner_id=w.user_id, coins=wc,
+                                       winner_name=(w.full_name or str(w.user_id))[:255],
+                                       summary=report_summary(chat, cm.ym, top), last_sent=utcnow(), sends=1)
+                s.add(report)
             await reset_coins(s, chat.id)
             cm.ym = ym
             await s.commit()  # اول ثبت می‌شود تا اگر ارسال پیام خطا داد، ریست تکرار نشود
+            if report:
+                await send_report(bot, report)  # پیام به پنل ادمین + دریافت تأیید خواندن
             lines = [f"{MEDALS[i]} {mention(m.user_id, m.full_name or str(m.user_id))} — {c} سکه"
                      for i, (m, c) in enumerate(top)]
             if not lines:

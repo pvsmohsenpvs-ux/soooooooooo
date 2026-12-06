@@ -1,7 +1,7 @@
 """سکه‌های اعضا و بازی دوز: مدل‌های دیتابیس و منطق خالص (بدون تلگرام)."""
 from datetime import datetime
 
-from sqlalchemy import BigInteger, DateTime, Integer, String, UniqueConstraint, func, or_, select, update
+from sqlalchemy import BigInteger, Boolean, DateTime, Integer, String, Text, UniqueConstraint, func, or_, select, update
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models import Base, Member
@@ -29,6 +29,23 @@ class CoinMonth(Base):
     __tablename__ = "coin_months"
     chat_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
     ym: Mapped[str] = mapped_column(String(7))
+
+
+class MonthlyReport(Base):
+    """گزارش ماهانهٔ نفر اول سکه‌ها برای ادمین؛ تا تأیید خوانده‌شدن، یادآوری می‌شود."""
+    __tablename__ = "monthly_reports"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    chat_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    ym: Mapped[str] = mapped_column(String(7))                  # ماهی که تمام شده، مثل 1405/08
+    winner_id: Mapped[int] = mapped_column(BigInteger)
+    winner_name: Mapped[str] = mapped_column(String(255), default="")
+    coins: Mapped[int] = mapped_column(Integer, default=0)
+    summary: Mapped[str] = mapped_column(Text, default="")      # متن آمادهٔ پیام (HTML)
+    acked: Mapped[bool] = mapped_column(Boolean, default=False)
+    acked_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    acked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    last_sent: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    sends: Mapped[int] = mapped_column(Integer, default=1)
 
 
 class TttGame(Base):

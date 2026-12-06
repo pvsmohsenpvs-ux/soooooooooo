@@ -8,7 +8,7 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from sqlalchemy import select
 
 from app import db
-from app.handlers.ttt import check_games, monthly_reset
+from app.handlers.ttt import check_games, monthly_reset, remind_reports
 from app.features import assignment_text, congrats_text, countdown_text, is_birthday_today, jtoday, now_local
 from app.models import Assignment, BdPin, Birthday, Countdown, Member
 from app.utils import esc, fmt_left, mention, utcnow
@@ -108,5 +108,6 @@ def start(bot: Bot) -> AsyncIOScheduler:
     sched.add_job(congratulate, "interval", minutes=10, args=[bot], max_instances=1, coalesce=True)
     sched.add_job(check_games, "interval", minutes=1, args=[bot], max_instances=1, coalesce=True)
     sched.add_job(monthly_reset, "interval", minutes=10, args=[bot], max_instances=1, coalesce=True)
+    sched.add_job(remind_reports, "interval", minutes=30, args=[bot], max_instances=1, coalesce=True)
     sched.start()
     return sched

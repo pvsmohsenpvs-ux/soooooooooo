@@ -11,6 +11,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMar
 from sqlalchemy import func, select
 
 from app import ai
+from app.coins import get_wallet
 from app.callbacks import AiMenu
 from app.handlers import ttt
 from app.models import Birthday, Chat, Member
@@ -160,11 +161,13 @@ async def _profile_text(session, chat_id: int, u) -> str:
     chat = await session.get(Chat, chat_id)
     b = await session.get(Birthday, u.id)
     mx = chat.max_warns if chat else 3
+    coins = (await get_wallet(session, chat_id, u.id)).coins
     return (f"👤 <b>پروفایل {mention(u.id, u.full_name)}</b>\n{LINE}\n"
             f"🎭 نقش: {ROLE_NAME.get(mem.role, mem.role)}\n"
             f"🏷 لقب: {('<b>' + esc(mem.title) + '</b>') if mem.title else 'ندارد'}\n"
             f"💬 پیام‌ها: <b>{mem.messages}</b>\n"
             f"🏅 رتبهٔ فعالیت: <b>{rank}</b> از {total}\n"
+            f"🪙 سکه: <b>{coins}</b>\n"
             f"⚠️ اخطار: {mem.warns}/{mx}\n"
             f"🎂 تولد: {fmt_bd(b.year, b.month, b.day) if b else 'ثبت نشده'}\n"
             f"📅 اولین حضور: {jfmt(mem.joined_at)}\n"
@@ -235,6 +238,9 @@ async def on_menu(cb: CallbackQuery, callback_data: AiMenu, bot: Bot, session):
     d, u = callback_data, cb.from_user
     chat_id = cb.message.chat.id
 
+    if d.a not in ("close", "coin_h", "coin_t") and u.id != d.u:  # منو فقط برای کسی که صدا زده
+        return await cb.answer("🙅‍♂️ این منو مال یکی دیگه‌ست! برای استفاده از ai خودت بنویس ai تا منوی خودت بیاد 😉🤖",
+                               show_alert=True)
     if d.a == "close":  # بستن منو فقط برای کسی که آن را باز کرده
         if u.id != d.u:
             return await cb.answer("🔒 فقط کسی که منو را باز کرده می‌تواند آن را ببندد.", show_alert=True)
