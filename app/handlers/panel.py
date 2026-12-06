@@ -12,7 +12,7 @@ from aiogram.types import (BotCommand, BotCommandScopeChat, CallbackQuery, Inlin
 from sqlalchemy import func, select
 
 from app import moderation
-from app.coins import START_COINS, get_wallet, reset_coins, top_members
+from app.coins import ENTRY_FEE, PRIZE, START_COINS, Wallet, get_wallet, reset_coins, top_members
 from app.callbacks import CapOk, Menu
 from app.config import Settings
 from app.handlers import group as group_mod
@@ -34,6 +34,7 @@ PANEL_BTN = "🎛 پنل مدیریت"
 MYBD_BTN = "🎂 تولد من"
 RULES_BTN = "📜 قوانین"
 HELP_BTN = "📖 راهنما"
+COINS_BTN = "🪙 سکه‌های من"
 ADD_BTN = "➕ افزودن ربات به گروه"
 STAFF_COMMANDS = [BotCommand(command="start", description="منوی اصلی و پنل مدیریت")]
 
@@ -111,7 +112,7 @@ def add_group_button(username: str) -> InlineKeyboardButton:
 def main_keyboard(is_staff: bool) -> ReplyKeyboardMarkup:
     """دکمه‌های همیشگی زیر کادر نوشتن پیام"""
     rows = ([[KeyboardButton(text=PANEL_BTN), KeyboardButton(text=ADD_BTN)]]
-            if is_staff else [[KeyboardButton(text=MYBD_BTN)],
+            if is_staff else [[KeyboardButton(text=MYBD_BTN), KeyboardButton(text=COINS_BTN)],
                               [KeyboardButton(text=RULES_BTN), KeyboardButton(text=HELP_BTN)]])
     return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True, is_persistent=True,
                                input_field_placeholder="از دکمه‌های پایین استفاده کنید")
@@ -533,6 +534,20 @@ async def rules_pick(cb: CallbackQuery, callback_data: Menu, session):
         return await cb.answer("گروه پیدا نشد.", show_alert=True)
     await cb.message.answer(rules_text(chat, guide=False))
     await cb.answer()
+
+
+@router.message(F.text == COINS_BTN)
+async def btn_coins(m: Message, session, state: FSMContext):
+    """تعداد سکه‌های کاربر در هر گروهی که عضو ثبت‌شدهٔ آن است"""
+    await state.clear()
+    chats = await user_chats(session, m.from_user.id)
+    if not chats:
+        return await m.answer("🪙 هنوز در هیچ گروهی ثبت نشده‌ای؛ بعد از اولین پیامت در گروه، سکه‌هایت اینجا نمایش داده می‌شود.")
+    rows = {w.chat_id: w.coins for w in (await session.scalars(select(Wallet).where(
+        Wallet.user_id == m.from_user.id, Wallet.chat_id.in_([c.id for c in chats])))).all()}
+    lines = "\n".join(f"▸ {esc(c.title or c.id)} — <b>{rows.get(c.id, START_COINS)}</b> سکه" for c in chats)
+    await m.answer(f"🪙 <b>سکه‌های من</b>\n{LINE}\n{lines}\n{LINE}\n"
+                   f"🎮 ورود به هر بازی دوز {ENTRY_FEE} سکه است و برنده {PRIZE} سکه می‌گیرد.")
 
 
 @router.message(F.text == HELP_BTN)
