@@ -19,4 +19,4 @@ class CapOk(CallbackData, prefix="capok"):
 
 class AiMenu(CallbackData, prefix="ai"):
     u: int          # کاربری که منو را باز کرده (فقط او می‌تواند منو را ببندد)
-    a: str          # iq | gay | fem | me | board | rules | bans | roles | help | close | home | c_t | c_g | c_p | c_r | coin | coin_h | coin_t | ttt | coins
+    a: str          # iq | gay | fem | me | board | rules | bans | roles | help | close | home | c_t | c_g | c_p | c_r | coin | coin_h | coin_t | ttt_u | c_ttt | c_tb | tb_e | tb_n | tb_h | tb_i | ttt | coins

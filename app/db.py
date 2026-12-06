@@ -14,6 +14,7 @@ EXTRA_COLUMNS = [
     ("members", "muted_until", "TIMESTAMP"),
     ("chats", "invite_link", "VARCHAR(255)"),
     ("chats", "rules", "TEXT"),
+    ("ttt_games", "bot_level", "VARCHAR(8)"),
 ]
 
 

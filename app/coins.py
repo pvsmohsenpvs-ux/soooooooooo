@@ -1,4 +1,5 @@
 """سکه‌های اعضا و بازی دوز: مدل‌های دیتابیس و منطق خالص (بدون تلگرام)."""
+import random
 from datetime import datetime
 
 from sqlalchemy import BigInteger, Boolean, DateTime, Integer, String, Text, UniqueConstraint, func, or_, select, update
@@ -13,6 +14,7 @@ PRIZE = 2             # جایزهٔ برنده
 
 WIN_LINES = ((0, 1, 2), (3, 4, 5), (6, 7, 8), (0, 3, 6), (1, 4, 7), (2, 5, 8), (0, 4, 8), (2, 4, 6))
 ACTIVE = ("open", "wait", "play")
+BOT_ID = -1           # شناسهٔ فرضی ربات به‌عنوان حریف (بازی با ربات بدون سکه است)
 
 
 class Wallet(Base):
@@ -63,6 +65,7 @@ class TttGame(Base):
     p1_msg: Mapped[int | None] = mapped_column(BigInteger, nullable=True)  # پیام بازی در چت خصوصی
     p2_msg: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     group_msg: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    bot_level: Mapped[str | None] = mapped_column(String(8), nullable=True)  # easy|normal|hard|iran؛ خالی یعنی بازی با کاربر
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
@@ -114,6 +117,8 @@ def check_winner(board: str):
 async def finish_game(s, g: TttGame, winner: int) -> None:
     """پایان بازی و پرداخت سکه: برنده ۲ سکه؛ در مساوی هر کس سکهٔ خودش را پس می‌گیرد."""
     g.status, g.winner, g.updated_at = "done", winner, utcnow()
+    if g.bot_level:  # بازی با ربات سکه ندارد
+        return
     if winner == 0:
         (await get_wallet(s, g.chat_id, g.p1)).coins += ENTRY_FEE
         (await get_wallet(s, g.chat_id, g.p2)).coins += ENTRY_FEE
@@ -124,6 +129,67 @@ async def finish_game(s, g: TttGame, winner: int) -> None:
 async def refund_game(s, g: TttGame) -> None:
     """بازی شروع نشده منقضی شد: سکهٔ هر دو بازیکن برمی‌گردد."""
     g.status, g.updated_at = "expired", utcnow()
+    if g.bot_level:  # بازی با ربات سکه‌ای نگرفته که برگردد
+        return
     if g.p2:
         (await get_wallet(s, g.chat_id, g.p1)).coins += ENTRY_FEE
         (await get_wallet(s, g.chat_id, g.p2)).coins += ENTRY_FEE
+
+
+# ---------- هوش ربات در بازی دوز (ربات همیشه ⭕ = «2» است) ----------
+def _put(board: str, i: int, sym: str) -> str:
+    return board[:i] + sym + board[i + 1:]
+
+
+def _empties(board: str) -> list:
+    return [i for i, c in enumerate(board) if c == "."]
+
+
+def _finishing_move(board: str, sym: str):
+    """خانه‌ای که با گذاشتن sym بازی را می‌برد؛ وگرنه None"""
+    for i in _empties(board):
+        if check_winner(_put(board, i, sym)) == sym:
+            return i
+    return None
+
+
+def _score(board: str, bot_turn: bool) -> int:
+    r = check_winner(board)
+    if r == "2":
+        return 1
+    if r == "1":
+        return -1
+    if r == "draw":
+        return 0
+    if bot_turn:
+        return max(_score(_put(board, i, "2"), False) for i in _empties(board))
+    return min(_score(_put(board, i, "1"), True) for i in _empties(board))
+
+
+def _best_move(board: str) -> int:
+    """حرکت بی‌نقص (مینی‌مکس)؛ بین حرکت‌های هم‌ارزش تصادفی انتخاب می‌کند."""
+    scored = [(_score(_put(board, i, "2"), False), i) for i in _empties(board)]
+    top = max(s for s, _ in scored)
+    return random.choice([i for s, i in scored if s == top])
+
+
+def _pick(board: str, level: str) -> int:
+    if level == "easy":      # راحت: کاملاً تصادفی
+        return random.choice(_empties(board))
+    if level == "normal":    # نرمال: اگر بتواند می‌برد، خطر را می‌بندد، وگرنه تصادفی
+        win = _finishing_move(board, "2")
+        if win is not None:
+            return win
+        block = _finishing_move(board, "1")
+        return block if block is not None else random.choice(_empties(board))
+    return _best_move(board)  # سخت و ایران مود: بی‌نقص
+
+
+def bot_play(board: str, level: str):
+    """حرکت ربات -> (تختهٔ جدید، نتیجه). در «ایران مود» گاهی ربات یک حرکت اضافه هم می‌زند!"""
+    board = _put(board, _pick(board, level), "2")
+    res = check_winner(board)
+    if res is None and level == "iran" and random.random() < 0.3:
+        board = _put(board, _best_move(board), "2")
+        res = check_winner(board)
+    return board, res

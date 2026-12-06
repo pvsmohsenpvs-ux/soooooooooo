@@ -11,8 +11,8 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMar
 from sqlalchemy import select
 
 from app import config, db
-from app.coins import (ACTIVE, ENTRY_FEE, PRIZE, START_COINS, CoinMonth, MonthlyReport, TttGame, active_game,
-                       check_winner, finish_game, get_game, get_wallet, refund_game, reset_coins, top_members)
+from app.coins import (ACTIVE, BOT_ID, ENTRY_FEE, PRIZE, START_COINS, CoinMonth, MonthlyReport, TttGame, active_game,
+                       bot_play, check_winner, finish_game, get_game, get_wallet, refund_game, reset_coins, top_members)
 from app.features import deep_link, jtoday
 from app.models import Chat
 from app.services import group_link, touch_member
@@ -26,6 +26,7 @@ WAIT_TIMEOUT = 300    # مهلت ورود هر دو بازیکن به ربات (
 MOVE_TIMEOUT = 180    # مهلت هر حرکت (ثانیه)؛ بعد از آن حریف برنده می‌شود
 SYM = {"1": "❌", "2": "⭕"}
 MEDALS = ["🥇", "🥈", "🥉", "4️⃣", "5️⃣"]
+LEVEL_NAME = {"easy": "😌 راحت", "normal": "🙂 نرمال", "hard": "😈 سخت", "iran": "🇮🇷 ایران مود"}
 
 
 class Ttt(CallbackData, prefix="ttt"):
@@ -65,6 +66,8 @@ def board_markup(g: TttGame, back_link=None) -> InlineKeyboardMarkup:
 
 def private_text(g: TttGame, viewer: int) -> str:
     me = 1 if viewer == g.p1 else 2
+    if g.bot_level:
+        return _private_text_bot(g)
     head = (f"⭕ <b>بازی دوز</b>\n{LINE}\n❌ {esc(g.p1_name)}\n⭕ {esc(g.p2_name) if g.p2_name else '—'}\n"
             f"💰 جایزهٔ برنده: {PRIZE} سکه\n\n")
     if g.status == "open":
@@ -87,7 +90,46 @@ def private_text(g: TttGame, viewer: int) -> str:
     return head + tail
 
 
+def _private_text_bot(g: TttGame) -> str:
+    head = (f"🤖 <b>بازی دوز با ربات</b>\n{LINE}\n❌ {esc(g.p1_name)}\n⭕ ربات — {LEVEL_NAME[g.bot_level]}\n"
+            "🆓 این بازی سکه ندارد.\n\n")
+    if g.status == "wait":
+        tail = "⏳ بازی آماده است..."
+    elif g.status == "play":
+        tail = f"🟢 نوبت توست؛ یک خانه را انتخاب کن.\n⏱ برای هر حرکت {MOVE_TIMEOUT // 60} دقیقه وقت داری."
+        if g.bot_level == "iran" and g.board.count("2") > g.board.count("1"):
+            tail = "😈 ایران مود: ربات یه حرکت اضافه زد!\n" + tail
+    elif g.status == "done":
+        timed_out = g.winner == 2 and check_winner(g.board) != "2"
+        if g.winner == 0:
+            tail = "🤝 مساوی شد!"
+        elif g.winner == 1:
+            tail = "🏆 از ربات بردی! آفرین 👏"
+        else:
+            tail = "⌛ وقتت تمام شد و ربات برنده شد." if timed_out else "🤖 ربات برنده شد؛ دوباره امتحان کن 😅"
+    else:
+        tail = "⌛ بازی شروع نشد و لغو شد."
+    return head + tail
+
+
+def _group_text_bot(g: TttGame) -> str:
+    p1 = mention(g.p1, g.p1_name)
+    head = f"🤖 <b>بازی دوز با ربات</b>\n{LINE}\n❌ {p1}\n⭕ ربات — {LEVEL_NAME[g.bot_level]}\n\n"
+    if g.status == "wait":
+        return (head + f"🚀 {p1} دکمهٔ «ورود به بازی» را بزن تا وارد ربات شوی.\n"
+                f"⏱ اگر تا {WAIT_TIMEOUT // 60} دقیقه وارد نشوی، بازی لغو می‌شود.")
+    if g.status == "play":
+        return head + "⚔️ در حال بازی داخل ربات..."
+    if g.status == "done":
+        res = ("🤝 مساوی شد!" if g.winner == 0 else
+               f"🏆 {p1} از ربات برد!" if g.winner == 1 else "🤖 ربات برنده شد!")
+        return head + res
+    return "⌛ بازی دوز با ربات شروع نشد و لغو شد."
+
+
 def group_text(g: TttGame) -> str:
+    if g.bot_level:
+        return _group_text_bot(g)
     p1 = mention(g.p1, g.p1_name)
     p2 = mention(g.p2, g.p2_name) if g.p2 else ""
     if g.status == "open":
@@ -155,6 +197,23 @@ async def challenge(bot: Bot, session, cb: CallbackQuery) -> bool:
     sent = await bot.send_message(chat_id, group_text(g), reply_markup=await group_markup(bot, g))
     g.group_msg = sent.message_id
     await cb.answer("⭕ چالش ساخته شد؛ همین‌جا در گروه منتظر حریف بمان 👀")  # تا پیدا شدن حریف در گروه می‌ماند
+    return True
+
+
+async def challenge_bot(bot: Bot, session, cb: CallbackQuery, level: str) -> bool:
+    """بازی با ربات در سطح انتخابی؛ بدون سکه. True یعنی بازی ساخته شد."""
+    u, chat_id = cb.from_user, cb.message.chat.id
+    await touch_member(session, chat_id, u)
+    if await active_game(session, u.id):
+        await cb.answer("⭕ همین الان یک بازی دوز باز داری؛ اول آن تمام شود.", show_alert=True)
+        return False
+    g = TttGame(chat_id=chat_id, p1=u.id, p1_name=u.full_name, p2=BOT_ID, status="wait", bot_level=level,
+                p2_name=f"ربات ({LEVEL_NAME[level]})")
+    session.add(g)
+    await session.flush()
+    sent = await bot.send_message(chat_id, group_text(g), reply_markup=await group_markup(bot, g))
+    g.group_msg = sent.message_id
+    await cb.answer("🤖 بازی آماده شد؛ دکمهٔ «🎮 ورود به بازی» را بزن.")
     return True
 
 
@@ -231,7 +290,7 @@ async def start_game(m: Message, command: CommandObject, bot: Bot, session):
         g.p1_msg = sent.message_id
     else:
         g.p2_msg = sent.message_id
-    if g.status == "wait" and g.p1_msg and g.p2_msg:  # هر دو وارد شدند: بازی شروع می‌شود
+    if g.status == "wait" and g.p1_msg and (g.bot_level or g.p2_msg):  # هر دو وارد شدند (یا بازی با ربات): شروع
         g.status, g.turn, g.updated_at = "play", 1, utcnow()
         await session.flush()
         await push(bot, g, session)
@@ -258,8 +317,10 @@ async def on_move(cb: CallbackQuery, callback_data: Ttt, bot: Bot, session):
         return await cb.answer("این خانه پر است!")
     g.board = g.board[:i] + str(me) + g.board[i + 1:]
     res = check_winner(g.board)
+    if res is None and g.bot_level:  # نوبت ربات
+        g.board, res = bot_play(g.board, g.bot_level)
     if res is None:
-        g.turn, g.updated_at = 3 - me, utcnow()
+        g.turn, g.updated_at = (1 if g.bot_level else 3 - me), utcnow()
     else:
         await finish_game(session, g, 0 if res == "draw" else int(res))
     await session.flush()

@@ -46,11 +46,15 @@ async def _delete_later(bot: Bot, chat_id: int, message_id: int, delay: int) -> 
         await bot.delete_message(chat_id, message_id)
 
 
-VIEWS = {"c_t": "tests", "c_g": "games", "c_p": "profile", "c_r": "rules"}
+VIEWS = {"c_t": "tests", "c_g": "games", "c_p": "profile", "c_r": "rules", "c_ttt": "ttt", "c_tb": "tttbot"}
 VIEW_TEXT = {
     "home": f"🤖 <b>دستیار هوشمند کلاس</b>\n{LINE}\nیکی از دسته‌ها را انتخاب کن 👇",
     "tests": f"🎮 <b>تست‌ها</b>\n{LINE}\nیکی را انتخاب کن 👇",
     "games": f"🎯 <b>بازی‌ها</b>\n{LINE}\nیکی را انتخاب کن 👇",
+    "ttt": f"⭕ <b>بازی دوز</b>\n{LINE}\nبا کی بازی می‌کنی؟ 👇",
+    "tttbot": f"🤖 <b>بازی با ربات</b>\n{LINE}\nسطح ربات را انتخاب کن 👇\n\n"
+              "😌 راحت: ربات تصادفی بازی می‌کند\n🙂 نرمال: برد و بلاک را بلد است\n"
+              "😈 سخت: بی‌نقص؛ نمی‌شود بردش\n🇮🇷 ایران مود: بی‌نقص و گاهی دوتا حرکت می‌زند!",
     "profile": f"👤 <b>پروفایل و لیدربورد</b>\n{LINE}\nیکی را انتخاب کن 👇",
     "rules": f"📜 <b>قوانین و راهنما</b>\n{LINE}\nیکی را انتخاب کن 👇",
 }
@@ -61,7 +65,11 @@ def menu_markup(uid: int, view: str = "home") -> InlineKeyboardMarkup:
     if view == "tests":
         rows = [[b("🧠 تست IQ", "iq"), b("🌈 تست گی بودن", "gay")], [b("💅 تست فمبوی بودن", "fem")]]
     elif view == "games":
-        rows = [[b("🪙 سکه", "coin"), b("⭕ بازی دوز", "ttt")], [b("🏆 نفرات برتر سکه", "coins")]]
+        rows = [[b("🪙 سکه", "coin"), b("⭕ بازی دوز", "c_ttt")], [b("🏆 نفرات برتر سکه", "coins")]]
+    elif view == "ttt":
+        rows = [[b("👥 بازی با کاربر", "ttt_u"), b("🤖 بازی با ربات", "c_tb")]]
+    elif view == "tttbot":
+        rows = [[b("😌 راحت", "tb_e"), b("🙂 نرمال", "tb_n")], [b("😈 سخت", "tb_h"), b("🇮🇷 ایران مود", "tb_i")]]
     elif view == "profile":
         rows = [[b("👤 پروفایل من", "me"), b("🏆 لیدربورد فعالیت", "board")], [b("🏷 لقب و نقش بچه‌ها", "roles")]]
     elif view == "rules":
@@ -70,7 +78,8 @@ def menu_markup(uid: int, view: str = "home") -> InlineKeyboardMarkup:
         return InlineKeyboardMarkup(inline_keyboard=[
             [b("🎮 تست‌ها", "c_t")], [b("🎯 بازی‌ها", "c_g")], [b("👤 پروفایل و لیدربورد", "c_p")], [b("📜 قوانین و راهنما", "c_r")],
             [b("✖️ بستن منو", "close")]])
-    rows.append([b("🔙 بازگشت", "home"), b("✖️ بستن منو", "close")])
+    back = {"ttt": "c_g", "tttbot": "c_ttt"}.get(view, "home")  # بازگشت به یک مرحله قبل
+    rows.append([b("🔙 بازگشت", back), b("✖️ بستن منو", "close")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -296,8 +305,13 @@ async def on_menu(cb: CallbackQuery, callback_data: AiMenu, bot: Bot, session):
         asyncio.create_task(_delete_later(bot, chat_id, sent.message_id, 120))
         await cb.answer()
         return await _drop_menu(cb)
-    if d.a == "ttt":  # چالش بازی دوز؛ خود بازی داخل چت خصوصی ربات انجام می‌شود
+    if d.a == "ttt_u":  # چالش بازی دوز با کاربر؛ خود بازی داخل چت خصوصی ربات انجام می‌شود
         if await ttt.challenge(bot, session, cb):
+            await _drop_menu(cb)
+        return
+    if d.a.startswith("tb_"):  # بازی دوز با ربات در سطح انتخابی
+        level = {"e": "easy", "n": "normal", "h": "hard", "i": "iran"}.get(d.a[3:])
+        if level and await ttt.challenge_bot(bot, session, cb, level):
             await _drop_menu(cb)
         return
     who = mention(u.id, u.full_name)
