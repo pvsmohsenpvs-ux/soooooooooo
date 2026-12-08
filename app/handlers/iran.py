@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 from aiogram import Router
 from aiogram.filters import Command, CommandObject
 from aiogram.types import Message
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 
 from app import fa_football as fa
 from app.models import IranMatch
@@ -40,8 +40,11 @@ def tehran_day_bounds():
 
 async def today_iran(session):
     start, end = tehran_day_bounds()
+    cond = IranMatch.kickoff >= start
+    if datetime.now(TZ).hour < fa.CARRY_UNTIL_HOUR:   # ۰۰:۰۰ تا ۰۱:۵۹: بازی‌های تمام‌شدهٔ دیروز هم نشان داده می‌شوند
+        cond = or_(cond, and_(IranMatch.kickoff >= start - timedelta(days=1), IranMatch.status == "ft"))
     return list((await session.scalars(
-        select(IranMatch).where(IranMatch.kickoff >= start, IranMatch.kickoff < end).order_by(IranMatch.kickoff))).all())
+        select(IranMatch).where(cond, IranMatch.kickoff < end).order_by(IranMatch.kickoff))).all())
 
 
 def _hm(dt: datetime) -> str:

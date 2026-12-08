@@ -78,11 +78,15 @@ async def today_matches():
     if allm is None:
         return None
     now_utc, start, end = _day_bounds()
+    carry = datetime.now(TZ).hour < fa.CARRY_UNTIL_HOUR
     out = []
     for m in allm:
         k = _kickoff(m)
         # بازی‌های امروز + بازی‌هایی که در ۴ ساعت اخیر شروع شده‌اند (مثلاً بازی ساعت ۲۳:۳۰ که بعد از نیمه‌شب هنوز ادامه دارد)
         if k and (start <= k < end or now_utc - timedelta(hours=4) <= k < end):
+            out.append(m)
+        # بین ۰۰:۰۰ و ۰۱:۵۹ بازی‌های تمام‌شدهٔ دیروز هم به‌عنوان «امروز» نشان داده می‌شوند
+        elif k and carry and start - timedelta(days=1) <= k < start and m.get("status") == "FINISHED":
             out.append(m)
     return out
 

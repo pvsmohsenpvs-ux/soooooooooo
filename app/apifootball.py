@@ -101,7 +101,8 @@ async def today():
     now_ = datetime.now(TZ)
     if items is not None and now_.hour < 4:   # بازی‌های شب قبل که بعد از نیمه‌شب هنوز ادامه دارند
         prev = await _fetch((now_ - timedelta(days=1)).date().isoformat())
-        items = sorted(items + [m for m in prev or [] if m["status"] in LIVE or m["ts"] >= time.time() - 4 * 3600],
+        items = sorted(items + [m for m in prev or [] if m["status"] in LIVE or m["ts"] >= time.time() - 4 * 3600
+                                  or (now_.hour < fa.CARRY_UNTIL_HOUR and m["status"] in DONE)],
                        key=lambda m: m["ts"])
     if items is None:
         return c["items"] if c and c["day"] == day else None
