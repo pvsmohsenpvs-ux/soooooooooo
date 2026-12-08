@@ -112,3 +112,17 @@ class ClassSlot(Base):
     teacher: Mapped[str | None] = mapped_column(String(80), nullable=True)
     alt: Mapped[int] = mapped_column(Integer, default=0)   # ۰=هر هفته، ۱=یک‌هفته‌درمیون (هفتهٔ مبنا)، ۲=یک‌هفته‌درمیون (هفتهٔ بعدش)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class IranMatch(Base):
+    """بازی‌های ایرانی که ادمین دستی وارد و به‌روز می‌کند (سرویس‌های رایگان لیگ ایران را ندارند)."""
+    __tablename__ = "iran_matches"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    home: Mapped[str] = mapped_column(String(60))
+    away: Mapped[str] = mapped_column(String(60))
+    kickoff: Mapped[datetime] = mapped_column(DateTime, index=True)       # UTC
+    home_goals: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    away_goals: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    status: Mapped[str] = mapped_column(String(10), default="scheduled")   # scheduled | live | ht | ft
+    minute: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

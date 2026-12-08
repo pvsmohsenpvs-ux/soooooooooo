@@ -11,11 +11,12 @@ from aiogram.exceptions import TelegramAPIError
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 from sqlalchemy import func, select
 
-from app import ai, football, hafez
+from app import ai, apifootball, football, hafez
 from app import schedule as sched
 from app.coins import get_wallet
 from app.callbacks import AiMenu
-from app.handlers import ttt
+from app.handlers import iran, ttt
+from app.models import IranMatch
 from app.models import Birthday, Chat, ClassSlot, Member
 from app.features import AI_GUIDE, fmt_bd, is_sleeping, rules_text
 from app.services import get_member, touch_member
@@ -312,6 +313,13 @@ async def on_menu(cb: CallbackQuery, callback_data: AiMenu, bot: Bot, session, s
     d, u = callback_data, cb.from_user
     chat_id = cb.message.chat.id
 
+    if d.a.startswith("fx") and d.a[2:].isdigit():  # بازی ایرانی از API-Football
+        g = await apifootball.get(int(d.a[2:]))
+        return await cb.answer(apifootball.popup_text(g) if g else "⚠️ الان نتیجه رو نتونستم بگیرم؛ کمی بعد دوباره بزن.",
+                               show_alert=True)
+    if d.a.startswith("fi"):  # بازی ایرانیِ دستی
+        g = await session.get(IranMatch, int(d.a[2:])) if d.a[2:].isdigit() else None
+        return await cb.answer(iran.popup(g) if g else "این بازی دیگه وجود نداره.", show_alert=True)
     if d.a.startswith("fm"):  # نتیجهٔ بازی فوتبال: برای همهٔ اعضا آزاد است
         if not d.a[2:].isdigit():
             return await cb.answer()
@@ -346,17 +354,22 @@ async def on_menu(cb: CallbackQuery, callback_data: AiMenu, bot: Bot, session, s
             await cb.message.edit_text(text)
         return await cb.answer("✅ درست بود!" if win else "❌ اشتباه بود!")
     if d.a == "fb":  # بازی‌های فوتبال امروز؛ با کلیک روی هر بازی نتیجهٔ همان لحظه نشان داده می‌شود
-        if not football.enabled():
-            return await cb.answer("⚽ قابلیت فوتبال هنوز تنظیم نشده (FOOTBALL_API_KEY).", show_alert=True)
+        irn = await iran.today_iran(session)
+        if not (football.enabled() or apifootball.enabled() or irn):
+            return await cb.answer("⚽ امروز بازی ثبت‌شده‌ای نیست و کلید سرویس فوتبال هم تنظیم نشده.", show_alert=True)
         if _cool(("fb", chat_id), 15):
             return await cb.answer("⏳ همین الان لیست رو فرستادم؛ چند ثانیه صبر کن.", show_alert=True)
-        games = await football.today_matches()
-        if games is None:
-            return await cb.answer("⚠️ الان به سرویس فوتبال وصل نشدم؛ کمی بعد دوباره امتحان کن.", show_alert=True)
-        if not games:
-            return await cb.answer("⚽ امروز بازی‌ای توی لیگ‌های پشتیبانی‌شده نیست.", show_alert=True)
-        rows = [[InlineKeyboardButton(text=football.button_label(g), callback_data=AiMenu(u=0, a=f"fm{g['id']}").pack())]
-                for g in games[:25]]
+        apf = (await apifootball.today()) if apifootball.enabled() else []
+        games = (await football.today_matches()) if football.enabled() else []
+        failed = (apf is None) or (games is None)
+        apf, games = apf or [], games or []
+        if not (irn or apf or games):
+            return await cb.answer("⚠️ الان به سرویس فوتبال وصل نشدم؛ کمی بعد دوباره امتحان کن." if failed
+                                   else "⚽ امروز بازی‌ای توی لیگ‌های پشتیبانی‌شده نیست.", show_alert=True)
+        mk = lambda t, a: [InlineKeyboardButton(text=t, callback_data=AiMenu(u=0, a=a).pack())]
+        rows = [mk(iran.label(g), f"fi{g.id}") for g in irn]
+        rows += [mk(apifootball.button_label(g), f"fx{g['id']}") for g in apf[:15]]
+        rows += [mk(football.button_label(g), f"fm{g['id']}") for g in games[:20]]
         sent = await bot.send_message(chat_id, f"⚽ <b>بازی‌های امروز</b>\n{LINE}\nروی هر بازی بزن تا نتیجهٔ همان لحظه رو ببینی 👇",
                                       reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
         asyncio.create_task(_delete_later(bot, chat_id, sent.message_id, 1800))
