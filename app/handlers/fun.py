@@ -102,7 +102,7 @@ async def post_schedule(bot: Bot, session, chat_id: int, kind: str):
     if not slots:
         text = sched.week_text([]) + "\n\n💡 استاد یا ادمین باید برنامه را از پنل مدیریت ثبت کند."
     elif kind == "week":
-        text = sched.week_text(slots, sched.weekday_of(now))
+        text = sched.week_text(slots, sched.weekday_of(now), now=now)
     else:
         text = sched.day_text(slots, now, 0 if kind == "today" else 1)
     sent = await bot.send_message(chat_id, text)

@@ -1,7 +1,7 @@
 """برنامهٔ هفتگی کلاس بر اساس زنگ: تحلیل ورودی ادمین و ساخت متن‌ها (منطق خالص؛ بدون تلگرام و دیتابیس).
 در ClassSlot: start_min = شمارهٔ اولین زنگ و end_min = شمارهٔ آخرین زنگ (مثلاً درس دو زنگه: ۳ و ۴)."""
 import re
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 import jdatetime
 
@@ -12,28 +12,42 @@ ORD = {1: "اول", 2: "دوم", 3: "سوم", 4: "چهارم", 5: "پنجم", 6:
 LINE = "━━━━━━━━━━━━━━━━"
 MAX_SLOTS = 80          # سقف تعداد درس برای هر گروه
 MAX_PERIOD = 8
+ALT_ANCHOR = date(2026, 12, 5)   # شنبهٔ هفته‌ای که عربی برگزار شد؛ هفتهٔ مبنای درس‌های یک‌هفته‌درمیون
 EXAMPLE = "3-4 | اتوکد | کارگاه | نجمی"
 
-# برنامهٔ کلاس ۱۰۴ (دهم کامپیوتر): (روز [۰=شنبه], زنگ اول, زنگ آخر, درس, استاد)
+# برنامهٔ کلاس ۱۰۴ (دهم کامپیوتر): (روز [۰=شنبه], زنگ اول, زنگ آخر, درس, استاد[, alt])
+# alt: ۰=هر هفته (پیش‌فرض)، ۱=یک‌هفته‌درمیون در هفتهٔ مبنا (ALT_ANCHOR)، ۲=یک‌هفته‌درمیون در هفتهٔ بعدش
 CLASS_104 = [
-    (0, 1, 1, "دانش فنی", "شیخ انصاری"), (0, 2, 2, "عربی", "فرهادی"), (0, 2, 2, "دانش فنی", "شیخ انصاری"),
+    (0, 1, 1, "دانش فنی", "شیخ انصاری"), (0, 2, 2, "عربی", "فرهادی", 1), (0, 2, 2, "دانش فنی", "شیخ انصاری", 2),
     (0, 3, 4, "اتوکد", "نجمی"),
     (1, 1, 1, "فیزیک", "همتی"), (1, 2, 2, "دینی", "صالح‌آبادی"), (1, 3, 4, "ارائه", "رحیمی"),
     (2, 1, 1, "ورزش", "صالح‌آبادی"), (2, 2, 2, "جغرافیا", "منصوری"), (2, 3, 3, "زبان", "گودرزی"),
     (2, 4, 4, "ادبیات", "احمدی"),
-    (3, 1, 2, "ارائه", "رحیمی"), (3, 3, 4, "نگهداری", "چهرازی"),
-    (4, 1, 2, "نگهداری", "چهرازی"), (4, 3, 3, "ریاضی", "بهمنی"), (4, 4, 4, "الزامات", "همتی"),
+    (3, 1, 2, "ارائه", "رحیمی"), (3, 3, 4, "نگهداری", "چپردار"),
+    (4, 1, 2, "نگهداری", "چپردار"), (4, 3, 3, "ریاضی", "بهمنی"), (4, 4, 4, "الزامات", "همتی"),
 ]
 
 
 def class104_slots() -> list:
-    return [{"weekday": d, "start_min": a, "end_min": b, "title": t, "place": None, "teacher": te}
-            for d, a, b, t, te in CLASS_104]
+    return [{"weekday": r[0], "start_min": r[1], "end_min": r[2], "title": r[3], "place": None, "teacher": r[4],
+             "alt": r[5] if len(r) > 5 else 0} for r in CLASS_104]
 
 
 def weekday_of(dt: datetime) -> int:
     """datetime محلی -> ۰=شنبه ... ۶=جمعه"""
     return (dt.weekday() + 2) % 7
+
+
+def week_parity(d) -> int:
+    """۰ یا ۱: هفتهٔ شمسی (شنبه تا جمعه) که d در آن است نسبت به هفتهٔ مبنا زوج است یا فرد"""
+    d = d.date() if isinstance(d, datetime) else d
+    start = d - timedelta(days=(d.weekday() + 2) % 7)
+    return ((start - ALT_ANCHOR).days // 7) % 2
+
+
+def is_active(s, parity: int) -> bool:
+    alt = getattr(s, "alt", 0) or 0
+    return alt == 0 or (alt == 1 and parity == 0) or (alt == 2 and parity == 1)
 
 
 def period_label(s) -> str:
@@ -86,8 +100,13 @@ def _details(s) -> str:
     return ("\n   " + " · ".join(bits)) if bits else ""
 
 
-def _line(s) -> str:
-    return f"🔹 <b>{period_label(s)}</b> · {esc(s.title)}{_details(s)}"
+def _line(s, parity=None) -> str:
+    note = ""
+    alt = getattr(s, "alt", 0) or 0
+    if alt:
+        when = "" if parity is None else (" · این هفته" if is_active(s, parity) else " · هفتهٔ بعد")
+        note = f" <i>(🔁 یک‌هفته‌درمیون{when})</i>"
+    return f"🔹 <b>{period_label(s)}</b> · {esc(s.title)}{note}{_details(s)}"
 
 
 def jalali_str(dt: datetime) -> str:
@@ -101,23 +120,25 @@ def day_text(slots, now: datetime, offset: int = 0) -> str:
     wd = weekday_of(day)
     title = "امروز" if offset == 0 else "فردا"
     head = f"📅 <b>برنامهٔ {title}</b>\n{LINE}\n🗓 {DAYS[wd]} {jalali_str(day)}\n\n"
-    items = _by_day(slots, wd)
+    parity = week_parity(day)
+    items = [s for s in _by_day(slots, wd) if is_active(s, parity)]
     if not items:
         return head + ("🎉 امروز کلاسی نداریم؛ وقتشه استراحت کنی یا درس‌ها رو جمع‌وجور کنی 😎" if offset == 0
                        else "🎉 فردا کلاسی نداریم؛ فردا رو خوش بگذرون 😎")
     return head + "\n".join(_line(s) for s in items)
 
 
-def week_text(slots, today_wd=None, title: str = "برنامهٔ هفتگی کلاس", head: bool = True) -> str:
+def week_text(slots, today_wd=None, title: str = "برنامهٔ هفتگی کلاس", head: bool = True, now=None) -> str:
     head = f"🗓 <b>{title}</b>\n{LINE}\n" if head else ""
     if not slots:
         return head + "📭 هنوز برنامه‌ای ثبت نشده است."
     blocks = []
+    parity = week_parity(now) if now is not None else None
     for wd in range(7):
         items = _by_day(slots, wd)
         if items:
             mark = " 📍<i>امروز</i>" if wd == today_wd else ""
-            blocks.append(f"🔸 <b>{DAYS[wd]}</b>{mark}\n" + "\n".join(_line(s) for s in items))
+            blocks.append(f"🔸 <b>{DAYS[wd]}</b>{mark}\n" + "\n".join(_line(s, parity) for s in items))
     return head + "\n\n".join(blocks)
 
 

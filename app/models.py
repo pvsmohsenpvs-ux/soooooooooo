@@ -110,4 +110,5 @@ class ClassSlot(Base):
     title: Mapped[str] = mapped_column(String(120))
     place: Mapped[str | None] = mapped_column(String(80), nullable=True)
     teacher: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    alt: Mapped[int] = mapped_column(Integer, default=0)   # ۰=هر هفته، ۱=یک‌هفته‌درمیون (هفتهٔ مبنا)، ۲=یک‌هفته‌درمیون (هفتهٔ بعدش)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

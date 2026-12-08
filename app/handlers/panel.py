@@ -1526,7 +1526,7 @@ async def sch_del(cb: CallbackQuery, callback_data: Menu, session):
         return await cb.answer("برنامه‌ای ثبت نشده است.", show_alert=True)
     pages = max(1, -(-len(slots) // PAGE))
     page = min(max(d.p, 0), pages - 1)
-    rows = [[btn(f"🗑 {sched.DAYS[x.weekday]} {sched.period_label(x)} · {x.title[:18]}", a="sch_rm", c=d.c, u=x.id)]
+    rows = [[btn(f"🗑 {sched.DAYS[x.weekday]} {sched.period_label(x)} · {x.title[:18]}{' 🔁' if x.alt else ''}", a="sch_rm", c=d.c, u=x.id)]
             for x in slots[page * PAGE:(page + 1) * PAGE]]
     if pages > 1:
         rows.append(pager("sch_del", d.c, page, pages))
