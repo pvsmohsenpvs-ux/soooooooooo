@@ -15,6 +15,7 @@ from aiogram.filters import Command, CommandObject
 from aiogram.types import Message
 from sqlalchemy import select
 
+from app import fa_football as fa
 from app.models import IranMatch
 from app.utils import TZ, esc, utcnow
 
@@ -47,24 +48,21 @@ def _hm(dt: datetime) -> str:
     return dt.replace(tzinfo=timezone.utc).astimezone(TZ).strftime("%H:%M")
 
 
+def _kind(m: IranMatch) -> str:
+    return {"live": "live", "ht": "ht", "ft": "ft"}.get(m.status, "ns")
+
+
 def label(m: IranMatch) -> str:
-    mark = {"live": "🔴", "ht": "⏸", "ft": "✅"}.get(m.status, "🕒")
-    return f"🇮🇷 {mark} {m.home} - {m.away} · {_hm(m.kickoff)}"[:60]
+    mn = fa.minute_text(m.minute) if m.status == "live" and m.minute else ""
+    return fa.button(_kind(m), m.home, m.away, m.home_goals, m.away_goals, _hm(m.kickoff), mn)
 
 
 def popup(m: IranMatch) -> str:
-    score = (f"{m.home}  {m.home_goals} - {m.away_goals}  {m.away}"
-             if m.home_goals is not None else f"{m.home}  ➖  {m.away}")
-    if m.status == "live":
-        st = f"🔴 زنده · دقیقهٔ {m.minute}'" if m.minute else "🔴 زنده"
-        st += f"\n(آخرین به‌روزرسانی {_hm(m.updated_at)})"
-    elif m.status == "ht":
-        st = "⏸ نیمه‌تایم"
-    elif m.status == "ft":
-        st = "✅ بازی تمام شد"
-    else:
-        st = f"🕒 شروع ساعت {_hm(m.kickoff)} (وقت تهران)"
-    return f"{score}\n{st}"[:200]
+    kind = _kind(m)
+    foot = f"🔄 به‌روزرسانی {fa.fa_digits(_hm(m.updated_at))}" if kind == "live" else ""
+    return fa.card(m.home, m.away, m.home_goals, m.away_goals, kind, _hm(m.kickoff),
+                   minute=fa.minute_text(m.minute) if kind == "live" and m.minute else "",
+                   progress=m.minute if kind == "live" and isinstance(m.minute, int) else None, foot=foot)
 
 
 def _is_admin(m: Message, settings) -> bool:

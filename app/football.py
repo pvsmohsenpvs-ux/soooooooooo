@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 
 import aiohttp
 
+from app import fa_football as fa
 from app.utils import TZ
 
 log = logging.getLogger(__name__)
@@ -85,7 +86,7 @@ async def match(match_id: int):
 
 
 def _name(t: dict) -> str:
-    return t.get("shortName") or t.get("name") or t.get("tla") or "؟"
+    return fa.team_fa(t.get("shortName"), t.get("name"))
 
 
 def _hm(m: dict) -> str:
@@ -93,45 +94,79 @@ def _hm(m: dict) -> str:
     return k.astimezone(TZ).strftime("%H:%M") if k else "؟"
 
 
-def button_label(m: dict) -> str:
-    st = m.get("status")
-    mark = {"IN_PLAY": "🔴", "PAUSED": "⏸", "FINISHED": "✅"}.get(st, "🕒")
-    return f"{mark} {_name(m['homeTeam'])} - {_name(m['awayTeam'])} · {_hm(m)}"[:60]
+def _kind(m: dict) -> str:
+    return {"IN_PLAY": "live", "PAUSED": "ht", "FINISHED": "ft", "SCHEDULED": "ns", "TIMED": "ns"}.get(m.get("status"), "other")
 
 
-def _minute(m: dict) -> str:
+def _min(m: dict):
+    """(دقیقه، تخمینی؟)؛ API رایگان گاهی دقیقه نمی‌دهد و از روی ساعت شروع تخمین می‌زنیم."""
     if m.get("minute"):
-        return f"{m['minute']}'"
+        return m["minute"], False
     k = _kickoff(m)
     if not k:
-        return ""
+        return None, False
     el = int((datetime.now(timezone.utc) - k).total_seconds() // 60)
     el = el if el <= 45 else max(46, el - 15)   # تخمین با کسر وقت نیمه‌تایم
-    return f"≈{min(el, 90)}'"
+    return min(el, 90), True
 
 
-def status_line(m: dict) -> str:
-    st = m.get("status")
-    if st == "IN_PLAY":
-        return f"🔴 زنده · دقیقهٔ {_minute(m)}"
-    if st == "PAUSED":
-        return "⏸ نیمه‌تایم"
-    if st == "FINISHED":
-        return "✅ بازی تمام شد"
-    if st in ("SCHEDULED", "TIMED"):
-        return f"🕒 شروع ساعت {_hm(m)} (وقت تهران)"
-    return {"POSTPONED": "⏳ به تعویق افتاد", "SUSPENDED": "⏸ متوقف شد",
-            "CANCELLED": "❌ لغو شد", "AWARDED": "🏁 اعلام نتیجه"}.get(st, st or "؟")
-
-
-def score_line(m: dict) -> str:
+def _goals(m: dict):
     ft = (m.get("score") or {}).get("fullTime") or {}
-    h, a = ft.get("home"), ft.get("away")
-    if h is None or a is None:
-        return f"{_name(m['homeTeam'])}  ➖  {_name(m['awayTeam'])}"
-    return f"{_name(m['homeTeam'])}  {h} - {a}  {_name(m['awayTeam'])}"
+    return ft.get("home"), ft.get("away")
+
+
+def button_label(m: dict, popular: bool = False) -> str:
+    h, a = _goals(m)
+    mn, approx = _min(m) if _kind(m) == "live" else (None, False)
+    t = fa.button(_kind(m), _name(m["homeTeam"]), _name(m["awayTeam"]), h, a, _hm(m),
+                  fa.minute_text(mn, approx=approx))
+    return ("🟡 " + t)[:62] if popular else t
 
 
 def popup_text(m: dict) -> str:
-    """متن پاپ‌آپ (تلگرام حداکثر ۲۰۰ کاراکتر اجازه می‌دهد)."""
-    return f"{score_line(m)}\n{status_line(m)}"[:200]
+    """کارت نتیجه (تلگرام حداکثر ۲۰۰ کاراکتر برای پاپ‌آپ اجازه می‌دهد)."""
+    h, a = _goals(m)
+    kind = _kind(m)
+    mn, approx = _min(m) if kind == "live" else (None, False)
+    comp = m.get("competition") or {}
+    dur = (m.get("score") or {}).get("duration")
+    note = {"EXTRA_TIME": "(وقت اضافه)", "PENALTY_SHOOTOUT": "(پنالتی)"}.get(dur, "") if kind == "ft" else \
+        {"POSTPONED": "⏳ به تعویق افتاد", "SUSPENDED": "⏸ متوقف شد", "CANCELLED": "❌ لغو شد",
+         "AWARDED": "🏁 اعلام نتیجه"}.get(m.get("status"), "")
+    return fa.card(_name(m["homeTeam"]), _name(m["awayTeam"]), h, a, kind, _hm(m),
+                   comp=fa.COMPS.get(comp.get("code"), comp.get("name") or ""),
+                   minute=fa.minute_text(mn, approx=approx), progress=mn if isinstance(mn, int) else None, note=note)
+
+
+def popular_ids(games: list, n: int = 3) -> set:
+    """شناسهٔ n بازی محبوب امروز (برای دکمهٔ زرد)؛ اگر بازی محبوبی نباشد خالی است."""
+    ranked = sorted(games, key=lambda m: (-fa.popularity(_name(m["homeTeam"]), _name(m["awayTeam"]),
+                                                       (m.get("competition") or {}).get("code", "")), m["utcDate"]))
+    return {m["id"] for m in ranked[:n]
+            if fa.popularity(_name(m["homeTeam"]), _name(m["awayTeam"]), (m.get("competition") or {}).get("code", ""))}
+
+
+def sections(games: list, limit: int = 20):
+    """[(عنوان بخش, [(بازی, محبوب؟)])]: اول زنده‌ها (محبوب‌ها بالاتر و پین)، بعد محبوب‌های دیگر، بعد بقیه."""
+    pop = popular_ids(games)
+    live = [m for m in games if _kind(m) in ("live", "ht")]
+    live.sort(key=lambda m: (m["id"] not in pop,))      # sort پایدار است؛ ترتیب ساعت حفظ می‌شود
+    live_ids = {m["id"] for m in live}
+    pop_rest = [m for m in games if m["id"] in pop and m["id"] not in live_ids]
+    shown = live_ids | {m["id"] for m in pop_rest}
+    rest = [m for m in games if m["id"] not in shown]
+    out = []
+    if live:
+        out.append(("🔴 ━━ زنده‌ها ━━ 🔴", [(m, m["id"] in pop) for m in live]))
+    if pop_rest:
+        out.append(("🟡 ━━ بازی‌های محبوب ━━ 🟡", [(m, True) for m in pop_rest]))
+    if rest:
+        out.append(("⚽ ━━ بازی‌های امروز ━━ ⚽" if out else "⚽ ━━ بازی‌های امروز ━━", [(m, False) for m in rest]))
+    # سقف تعداد دکمه‌ها؛ زنده‌ها و محبوب‌ها اول می‌آیند پس بریده نمی‌شوند
+    left, res = limit, []
+    for head, items in out:
+        items = items[:max(left, 0)]
+        if items:
+            res.append((head, items))
+            left -= len(items)
+    return res

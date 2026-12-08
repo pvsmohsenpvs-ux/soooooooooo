@@ -14,6 +14,7 @@ from datetime import datetime, timedelta
 
 import aiohttp
 
+from app import fa_football as fa
 from app.utils import TZ
 
 log = logging.getLogger(__name__)
@@ -47,7 +48,7 @@ def _fa(name: str) -> str:
     for k, v in FA:
         if k in low:
             return v
-    return name or "؟"
+    return fa.team_fa(name)
 
 
 def parse(data: dict, leagues: set) -> list:
@@ -56,7 +57,7 @@ def parse(data: dict, leagues: set) -> list:
         if it["league"]["id"] not in leagues:
             continue
         st = it["fixture"]["status"]
-        out.append({"id": it["fixture"]["id"], "ts": it["fixture"]["timestamp"], "league": it["league"]["name"],
+        out.append({"id": it["fixture"]["id"], "ts": it["fixture"]["timestamp"], "league": fa.LEAGUE_IDS.get(it["league"]["id"], it["league"]["name"]),
                     "home": _fa(it["teams"]["home"]["name"]), "away": _fa(it["teams"]["away"]["name"]),
                     "hg": it["goals"]["home"], "ag": it["goals"]["away"],
                     "status": st.get("short") or "NS", "elapsed": st.get("elapsed"), "extra": st.get("extra")})
@@ -117,29 +118,27 @@ def _hm(m: dict) -> str:
     return datetime.fromtimestamp(m["ts"], TZ).strftime("%H:%M")
 
 
+def _kind(st: str) -> str:
+    return "live" if st in LIVE else "ht" if st == "HT" else "ft" if st in DONE else "ns" if st in ("NS", "TBD") else "other"
+
+
 def button_label(m: dict) -> str:
-    st = m["status"]
-    mark = "🔴" if st in LIVE else "⏸" if st == "HT" else "✅" if st in DONE else "🕒"
-    return f"🇮🇷 {mark} {m['home']} - {m['away']} · {_hm(m)}"[:60]
+    mn = fa.minute_text(m.get("elapsed"), m.get("extra")) if m["status"] in LIVE else ""
+    return fa.button(_kind(m["status"]), m["home"], m["away"], m["hg"], m["ag"], _hm(m), mn)
 
 
 def popup_text(m: dict) -> str:
     st = m["status"]
-    score = (f"{m['home']}  {m['hg']} - {m['ag']}  {m['away']}" if m["hg"] is not None
-             else f"{m['home']}  ➖  {m['away']}")
-    if st in LIVE:
-        el = m.get("elapsed")
-        line = f"🔴 زنده · دقیقهٔ {el}'" + (f"+{m['extra']}" if m.get("extra") else "") if el else "🔴 زنده"
-    elif st == "HT":
-        line = "⏸ نیمه‌تایم"
-    elif st in DONE:
-        line = "✅ بازی تمام شد" + (" (وقت اضافه/پنالتی)" if st != "FT" else "")
-    elif st in ("NS", "TBD"):
-        line = f"🕒 شروع ساعت {_hm(m)} (وقت تهران)"
-    else:
-        line = {"PST": "⏳ به تعویق افتاد", "CANC": "❌ لغو شد", "SUSP": "⏸ متوقف شد",
+    kind = _kind(st)
+    note = ""
+    if kind == "ft":
+        note = "(وقت اضافه/پنالتی)" if st != "FT" else ""
+    elif kind == "other":
+        note = {"PST": "⏳ به تعویق افتاد", "CANC": "❌ لغو شد", "SUSP": "⏸ متوقف شد",
                 "ABD": "❌ نیمه‌کاره رها شد", "AWD": "🏁 اعلام نتیجه", "WO": "🏁 بازی واگذار شد"}.get(st, st)
     c = _cache.get("c")
-    if c and st in LIVE:
-        line += f"\n(به‌روزرسانی {c['at'].strftime('%H:%M')})"
-    return f"{score}\n{line}"[:200]
+    foot = f"🔄 به‌روزرسانی {fa.fa_digits(c['at'].strftime('%H:%M'))}" if c and st in LIVE else ""
+    el = m.get("elapsed")
+    return fa.card(m["home"], m["away"], m["hg"], m["ag"], kind, _hm(m), comp=m.get("league", ""),
+                   minute=fa.minute_text(el, m.get("extra")) if kind == "live" else "",
+                   progress=el if isinstance(el, int) else None, note=note, foot=foot)

@@ -50,9 +50,30 @@ async def _delete_later(bot: Bot, chat_id: int, message_id: int, delay: int) -> 
         await bot.delete_message(chat_id, message_id)
 
 
-VIEWS = {"c_t": "tests", "c_g": "games", "c_p": "profile", "c_r": "rules", "c_ttt": "ttt", "c_tb": "tttbot", "c_s": "sched"}
+MENU_IDLE = 180          # ثانیه؛ اگر منو در این مدت عوض نشود، پیام ربات پاک می‌شود
+_menu_gen: dict = {}     # (chat, message) -> شمارندهٔ آخرین تغییر منو
+
+
+def _arm(bot: Bot, chat_id: int, message_id: int, delay: int = MENU_IDLE) -> None:
+    """تایمر پاک‌شدنِ منو را از نو شروع می‌کند؛ هر تغییر منو تایمر قبلی را بی‌اثر می‌کند."""
+    key = (chat_id, message_id)
+    if len(_menu_gen) > 5000:
+        _menu_gen.clear()
+    gen = _menu_gen[key] = _menu_gen.get(key, 0) + 1
+
+    async def _later() -> None:
+        await asyncio.sleep(delay)
+        if _menu_gen.get(key) == gen:
+            _menu_gen.pop(key, None)
+            with suppress(TelegramAPIError):
+                await bot.delete_message(chat_id, message_id)
+    asyncio.create_task(_later())
+
+
+VIEWS = {"c_fb": "football", "c_t": "tests", "c_g": "games", "c_p": "profile", "c_r": "rules", "c_ttt": "ttt", "c_tb": "tttbot", "c_s": "sched"}
 VIEW_TEXT = {
     "home": f"🤖 <b>دستیار هوشمند کلاس</b>\n{LINE}\nیکی از دسته‌ها را انتخاب کن 👇",
+    "football": f"⚽ <b>فوتبال امروز</b>\n{LINE}\nکدوم بازی‌ها رو می‌خوای؟ 👇",
     "tests": f"🎮 <b>تست‌ها</b>\n{LINE}\nیکی را انتخاب کن 👇",
     "games": f"🎯 <b>بازی‌ها</b>\n{LINE}\nیکی را انتخاب کن 👇",
     "ttt": f"⭕ <b>بازی دوز</b>\n{LINE}\nبا کی بازی می‌کنی؟ 👇",
@@ -65,26 +86,53 @@ VIEW_TEXT = {
 }
 
 
+# رنگ دکمه‌ها (Bot API 9.4+): primary آبی، success سبز، danger قرمز؛ در نسخه‌های قدیمی تلگرام نادیده گرفته می‌شود
+STYLE = {"close": "danger",
+         "c_t": "primary", "c_g": "primary", "c_p": "primary", "c_r": "primary",
+         "c_fb": "success", "fal": "success", "c_s": "primary",
+         "fbf": "primary", "fbi": "success",
+         "iq": "primary", "gay": "success", "fem": "primary",
+         "coin": "success", "c_ttt": "primary", "coins": "success",
+         "ttt_u": "primary", "c_tb": "success",
+         "tb_e": "success", "tb_n": "primary", "tb_h": "danger", "tb_i": "success",
+         "s_t": "success", "s_n": "primary", "s_w": "primary",
+         "me": "primary", "board": "success", "roles": "primary",
+         "rules": "primary", "help": "success", "bans": "danger"}
+
+
+def _btn(text: str, data: str, style: str | None = None) -> InlineKeyboardButton:
+    if style:
+        try:
+            return InlineKeyboardButton(text=text, callback_data=data, style=style)
+        except Exception:  # noqa: BLE001  نسخهٔ قدیمی کتابخانه: دکمه بدون رنگ
+            pass
+    return InlineKeyboardButton(text=text, callback_data=data)
+
+
 def menu_markup(uid: int, view: str = "home") -> InlineKeyboardMarkup:
-    b = lambda t, a: InlineKeyboardButton(text=t, callback_data=AiMenu(u=uid, a=a).pack())
+    b = lambda t, a: _btn(t, AiMenu(u=uid, a=a).pack(), STYLE.get(a))
     if view == "tests":
         rows = [[b("🧠 تست IQ", "iq"), b("🌈 تست گی بودن", "gay")], [b("💅 تست فمبوی بودن", "fem")]]
     elif view == "games":
-        rows = [[b("🪙 سکه", "coin"), b("⭕ بازی دوز", "c_ttt")], [b("🏆 نفرات برتر سکه", "coins")]]
+        rows = [[b("🪙 شیر یا خط", "coin"), b("⭕ بازی دوز", "c_ttt")], [b("🏆 نفرات برتر سکه", "coins")]]
     elif view == "ttt":
         rows = [[b("👥 بازی با کاربر", "ttt_u"), b("🤖 بازی با ربات", "c_tb")]]
     elif view == "tttbot":
         rows = [[b("😌 راحت", "tb_e"), b("🙂 نرمال", "tb_n")], [b("😈 سخت", "tb_h"), b("🇮🇷 ایران مود", "tb_i")]]
     elif view == "sched":
         rows = [[b("📅 امروز", "s_t"), b("🌅 فردا", "s_n")], [b("🗓 کل هفته", "s_w")]]
+    elif view == "football":
+        rows = [[b("🌍 فوتبال خارجی", "fbf"), b("🇮🇷 فوتبال ایران", "fbi")]]
     elif view == "profile":
         rows = [[b("👤 پروفایل من", "me"), b("🏆 لیدربورد فعالیت", "board")], [b("🏷 لقب و نقش بچه‌ها", "roles")]]
     elif view == "rules":
         rows = [[b("📜 قوانین", "rules"), b("📖 راهنما", "help")], [b("🚫 بن‌شده و سکوت‌شده", "bans")]]
     else:
         return InlineKeyboardMarkup(inline_keyboard=[
-            [b("🎮 تست‌ها", "c_t")], [b("🎯 بازی‌ها", "c_g")],
-            [b("🔮 فال حافظ", "fal"), b("📅 برنامهٔ کلاسی", "c_s")], [b("⚽ فوتبال امروز", "fb")], [b("👤 پروفایل و لیدربورد", "c_p")], [b("📜 قوانین و راهنما", "c_r")],
+            [b("🎮 تست‌ها", "c_t"), b("🎯 بازی‌ها", "c_g")],
+            [b("⚽ فوتبال امروز", "c_fb")],
+            [b("👤 پروفایل و لیدربورد", "c_p")], [b("📜 قوانین و راهنما", "c_r")],
+            [b("🔮 فال حافظ", "fal"), b("📅 برنامهٔ کلاسی", "c_s")],
             [b("✖️ بستن منو", "close")]])
     back = {"ttt": "c_g", "tttbot": "c_ttt"}.get(view, "home")  # بازگشت به یک مرحله قبل
     rows.append([b("🔙 بازگشت", back), b("✖️ بستن منو", "close")])
@@ -147,8 +195,8 @@ async def maybe_trigger(m: Message, bot: Bot, session=None) -> bool:
             f"🤖 <b>سلام {mention(u.id, u.full_name)}!</b>\n{LINE}\n"
             "من دستیار هوشمند کلاس هستم. یکی از دسته‌ها را انتخاب کن 👇",
             reply_markup=menu_markup(u.id))
-        # اگر صاحب منو تا ۵ دقیقه از قابلیتی استفاده نکرد، پیام منو پاک می‌شود
-        asyncio.create_task(_delete_later(bot, m.chat.id, sent.message_id, 300))
+        # اگر منو تا ۳ دقیقه عوض نشود، پیام منو پاک می‌شود
+        _arm(bot, m.chat.id, sent.message_id)
         return True
 
     kind = sched.intent(question)  # «ai برنامه»، «ai امروز چه کلاسی داریم؟» و ...
@@ -313,6 +361,8 @@ async def on_menu(cb: CallbackQuery, callback_data: AiMenu, bot: Bot, session, s
     d, u = callback_data, cb.from_user
     chat_id = cb.message.chat.id
 
+    if d.a == "nop":  # عنوان بخش‌ها در لیست بازی‌ها؛ فقط برای نمایش است
+        return await cb.answer()
     if d.a.startswith("fx") and d.a[2:].isdigit():  # بازی ایرانی از API-Football
         g = await apifootball.get(int(d.a[2:]))
         return await cb.answer(apifootball.popup_text(g) if g else "⚠️ الان نتیجه رو نتونستم بگیرم؛ کمی بعد دوباره بزن.",
@@ -341,6 +391,7 @@ async def on_menu(cb: CallbackQuery, callback_data: AiMenu, bot: Bot, session, s
         view = "home" if d.a == "home" else VIEWS[d.a]
         with suppress(TelegramAPIError):
             await cb.message.edit_text(VIEW_TEXT[view], reply_markup=menu_markup(d.u, view))
+        _arm(bot, chat_id, cb.message.message_id)
         return await cb.answer()
     if d.a in ("coin_h", "coin_t"):  # جواب حدس شیر یا خط؛ فقط برای کسی که سکه را انداخته
         if u.id != d.u:
@@ -353,34 +404,44 @@ async def on_menu(cb: CallbackQuery, callback_data: AiMenu, bot: Bot, session, s
         with suppress(TelegramAPIError):
             await cb.message.edit_text(text)
         return await cb.answer("✅ درست بود!" if win else "❌ اشتباه بود!")
-    if d.a == "fb":  # بازی‌های فوتبال امروز؛ با کلیک روی هر بازی نتیجهٔ همان لحظه نشان داده می‌شود
-        irn = await iran.today_iran(session)
-        if not (football.enabled() or apifootball.enabled() or irn):
-            return await cb.answer("⚽ امروز بازی ثبت‌شده‌ای نیست و کلید سرویس فوتبال هم تنظیم نشده.", show_alert=True)
-        if _cool(("fb", chat_id), 15):
-            return await cb.answer("⏳ همین الان لیست رو فرستادم؛ چند ثانیه صبر کن.", show_alert=True)
-        apf = (await apifootball.today()) if apifootball.enabled() else []
-        games = (await football.today_matches()) if football.enabled() else []
-        failed = (apf is None) or (games is None)
-        apf, games = apf or [], games or []
-        if not (irn or apf or games):
-            return await cb.answer("⚠️ الان به سرویس فوتبال وصل نشدم؛ کمی بعد دوباره امتحان کن." if failed
-                                   else "⚽ امروز بازی‌ای توی لیگ‌های پشتیبانی‌شده نیست.", show_alert=True)
+    if d.a in ("fbf", "fbi"):  # لیست بازی‌های امروز: خارجی (football-data) یا ایرانی (API-Football + دستی)
         mk = lambda t, a: [InlineKeyboardButton(text=t, callback_data=AiMenu(u=0, a=a).pack())]
-        rows = [mk(iran.label(g), f"fi{g.id}") for g in irn]
-        rows += [mk(apifootball.button_label(g), f"fx{g['id']}") for g in apf[:15]]
-        rows += [mk(football.button_label(g), f"fm{g['id']}") for g in games[:20]]
-        sent = await bot.send_message(chat_id, f"⚽ <b>بازی‌های امروز</b>\n{LINE}\nروی هر بازی بزن تا نتیجهٔ همان لحظه رو ببینی 👇",
-                                      reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
-        asyncio.create_task(_delete_later(bot, chat_id, sent.message_id, 1800))
-        await cb.answer()
-        return await _drop_menu(cb)
+        if d.a == "fbi":
+            irn = await iran.today_iran(session)
+            if not (apifootball.enabled() or irn):
+                return await cb.answer("🇮🇷 کلید سرویس بازی‌های ایران تنظیم نشده و بازی دستی هم ثبت نشده.", show_alert=True)
+            apf = await apifootball.today() if apifootball.enabled() else []
+            if not (irn or apf):
+                return await cb.answer("⚠️ الان به سرویس فوتبال ایران وصل نشدم؛ کمی بعد دوباره امتحان کن." if apf is None
+                                       else "🇮🇷 امروز بازی ایرانی نداریم.", show_alert=True)
+            rows = [mk(iran.label(g), f"fi{g.id}") for g in irn]
+            rows += [mk(apifootball.button_label(g), f"fx{g['id']}") for g in (apf or [])[:20]]
+            head = "🇮🇷 <b>فوتبال ایران · بازی‌های امروز</b>"
+        else:
+            if not football.enabled():
+                return await cb.answer("🌍 کلید سرویس فوتبال خارجی تنظیم نشده.", show_alert=True)
+            games = await football.today_matches()
+            if not games:
+                return await cb.answer("⚠️ الان به سرویس فوتبال وصل نشدم؛ کمی بعد دوباره امتحان کن." if games is None
+                                       else "🌍 امروز بازی‌ای توی لیگ‌های پشتیبانی‌شده نیست.", show_alert=True)
+            rows = []
+            for head, items in football.sections(games):
+                rows.append(mk(head, "nop"))
+                rows += [mk(football.button_label(g, pop), f"fm{g['id']}") for g, pop in items]
+            head = "🌍 <b>فوتبال خارجی · بازی‌های امروز</b>"
+        rows.append([_btn("🔙 بازگشت", AiMenu(u=d.u, a="c_fb").pack()),
+                     _btn("✖️ بستن منو", AiMenu(u=d.u, a="close").pack(), "danger")])
+        with suppress(TelegramAPIError):
+            await cb.message.edit_text(f"{head}\n{LINE}\nروی هر بازی بزن تا نتیجهٔ همان لحظه رو ببینی 👇",
+                                       reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+        _arm(bot, chat_id, cb.message.message_id)
+        return await cb.answer()
     if d.a == "board":  # لیدربورد به‌صورت پاپ‌آپ؛ منو بعد از انتخاب پاک می‌شود
-        await cb.answer(await _board_alert(session, chat_id), show_alert=True)
-        return await _drop_menu(cb)
+        _arm(bot, chat_id, cb.message.message_id)
+        return await cb.answer(await _board_alert(session, chat_id), show_alert=True)
     if d.a == "coins":  # نفرات برتر سکه (پاپ‌آپ)
-        await cb.answer(await ttt.coins_alert(session, chat_id, u), show_alert=True)
-        return await _drop_menu(cb)
+        _arm(bot, chat_id, cb.message.message_id)
+        return await cb.answer(await ttt.coins_alert(session, chat_id, u), show_alert=True)
 
     if d.a in ("rules", "bans", "help"):  # نمایش برای همهٔ گروه؛ محدودیت زمانی برای جلوگیری از شلوغی
         if _cool((d.a, chat_id), 20):
