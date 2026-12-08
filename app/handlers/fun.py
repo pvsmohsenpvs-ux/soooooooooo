@@ -90,15 +90,15 @@ VIEW_TEXT = {
 # رنگ دکمه‌ها (Bot API 9.4+): primary آبی، success سبز، danger قرمز؛ در نسخه‌های قدیمی تلگرام نادیده گرفته می‌شود
 STYLE = {"close": "danger",
          "c_t": "primary", "c_g": "primary", "c_p": "primary", "c_r": "primary",
-         "c_fb": "success", "fal": "success", "c_s": "primary",
+         "c_fb": "success", "fal": "success", "c_s": "success",
          "fbf": "primary", "fbi": "success",
-         "iq": "primary", "gay": "success", "fem": "primary",
-         "coin": "success", "c_ttt": "primary", "coins": "success",
+         "iq": "success", "gay": "primary", "fem": "primary",
+         "coin": "primary", "c_ttt": "primary", "coins": "primary",
          "ttt_u": "primary", "c_tb": "success",
          "tb_e": "success", "tb_n": "primary", "tb_h": "danger", "tb_i": "success",
          "s_t": "success", "s_n": "primary", "s_w": "primary",
-         "me": "primary", "board": "success", "roles": "primary",
-         "rules": "primary", "help": "success", "bans": "danger"}
+         "me": "primary", "board": "primary", "roles": "primary",
+         "rules": "primary", "help": "primary", "bans": "danger"}
 
 
 def _btn(text: str, data: str, style: str | None = None) -> InlineKeyboardButton:
@@ -113,7 +113,7 @@ def _btn(text: str, data: str, style: str | None = None) -> InlineKeyboardButton
 def menu_markup(uid: int, view: str = "home") -> InlineKeyboardMarkup:
     b = lambda t, a: _btn(t, AiMenu(u=uid, a=a).pack(), STYLE.get(a))
     if view == "tests":
-        rows = [[b("🧠 تست IQ", "iq"), b("🌈 تست گی بودن", "gay")], [b("💅 تست فمبوی بودن", "fem")]]
+        rows = [[b("💅 تست فمبوی بودن", "fem"), b("🌈 تست گی بودن", "gay")], [b("🧠 تست IQ", "iq")]]
     elif view == "games":
         rows = [[b("🪙 شیر یا خط", "coin"), b("⭕ بازی دوز", "c_ttt")], [b("🏆 نفرات برتر سکه", "coins")]]
     elif view == "ttt":
@@ -436,7 +436,8 @@ async def on_menu(cb: CallbackQuery, callback_data: AiMenu, bot: Bot, session, s
             rows = []
             for head, items in football.sections(games or [], tom or []):
                 rows.append(mk(head, "nop"))
-                rows += [mk(football.button_label(g, pop), f"fm{g['id']}") for g, pop in items]
+                rows += [[_btn(football.button_label(g, pop), AiMenu(u=0, a=f"fm{g['id']}").pack(),
+                               "success" if pop else None)] for g, pop in items]   # بازی محبوب: دکمهٔ سبز
             head = "🌍 <b>فوتبال خارجی</b>"
         rows.append([_btn("🔙 بازگشت", AiMenu(u=d.u, a="c_fb").pack()),
                      _btn("✖️ بستن منو", AiMenu(u=d.u, a="close").pack(), "danger")])

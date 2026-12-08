@@ -172,7 +172,7 @@ def popular_ids(games: list, n: int = 3) -> set:
 
 def sections(today: list, tomorrow: list, limit: int = 30):
     """[(عنوان بخش, [(بازی, محبوب؟)])] به ترتیب: زنده‌ها، تمام‌شده‌های امروز، بازی‌های امروز (در آستانهٔ شروع یا شروع‌نشده)، فردا.
-    در هر بخش ۳ بازی محبوب بالا و پین می‌شوند (علامت 🟡)."""
+    در هر بخش ۳ بازی محبوب بالا و پین می‌شوند (دکمهٔ سبز)."""
     pop = popular_ids(today)
     pop_t = popular_ids(tomorrow)
     live = [m for m in today if _kind(m) in ("live", "ht")]

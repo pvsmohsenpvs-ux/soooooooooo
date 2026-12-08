@@ -10,6 +10,13 @@ from app.utils import bar
 
 CARRY_UNTIL_HOUR = 2   # تا قبل از این ساعت (وقت تهران) بازی‌های تمام‌شدهٔ دیروز در لیست «امروز» می‌مانند (۰۰:۰۰ تا ۰۱:۵۹)
 RLM = "\u200f"   # علامت راست‌به‌چپ؛ با اسم انگلیسی هم ایموجی اول متن سمت راست می‌ماند
+FSI, PDI = "\u2068", "\u2069"   # جداکنندهٔ جهت: اسم تیم (فارسی/انگلیسی) روی جای گل‌ها اثر نمی‌گذارد
+
+
+def iso(text) -> str:
+    return f"{FSI}{text}{PDI}"
+
+
 _FA_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
 
 # (کلید لاتین به‌صورت کلمهٔ کامل، اسم فارسی) — موارد خاص‌تر اول
@@ -143,13 +150,13 @@ def minute_text(minute, extra=None, approx: bool = False) -> str:
 
 
 def button(kind: str, home: str, away: str, hg, ag, hm: str, minute: str = "", popular: bool = False) -> str:
-    """متن دکمهٔ بازی: kind ∈ live | ht | ft | ns | other"""
+    """متن دکمهٔ بازی: kind ∈ live | ht | ft | ns | other (رنگ سبزِ بازی محبوب در fun.py اعمال می‌شود)"""
     mark = {"live": "🔴", "ht": "⏸", "ft": "✅"}.get(kind, "🕒" if kind == "ns" else "⚠️")
-    mark = f"{mark} 🟡" if popular else mark   # نشانهٔ وضعیت همیشه اول (سمت راست)، بعد علامت محبوب
+    h, a = iso(home), iso(away)
     if kind in ("live", "ht", "ft") and hg is not None and ag is not None:
         tail = f"  ·  {minute}" if kind == "live" and minute else ""
-        return f"{RLM}{mark} {home}  {fa_digits(hg)} - {fa_digits(ag)}  {away}{tail}"[:62]
-    return f"{RLM}{mark} {fa_digits(hm)}  {home} - {away}"[:62]
+        return f"{RLM}{mark} {h} {fa_digits(hg)} - {fa_digits(ag)} {a}{tail}"
+    return f"{RLM}{mark} {fa_digits(hm)}  {h} - {a}"
 
 
 def card(home: str, away: str, hg, ag, kind: str, hm: str, comp: str = "", minute: str = "",
@@ -157,8 +164,8 @@ def card(home: str, away: str, hg, ag, kind: str, hm: str, comp: str = "", minut
     """کارت نتیجه برای پاپ‌آپ (حداکثر ۲۰۰ کاراکتر)."""
     sep = "┄┄┄┄┄┄┄┄┄┄┄┄"
     scored = hg is not None and ag is not None
-    h = f"🏠 {home}" + (f"   ⚽ {fa_digits(hg)}" if scored else "")
-    a = f"✈️ {away}" + (f"   ⚽ {fa_digits(ag)}" if scored else "")
+    h = f"🏠 {iso(home)}" + (f"   ⚽ {fa_digits(hg)}" if scored else "")
+    a = f"✈️ {iso(away)}" + (f"   ⚽ {fa_digits(ag)}" if scored else "")
     if kind == "live":
         st = "🔴 زنده" + (f" · دقیقهٔ {minute}" if minute else "")
     elif kind == "ht":
