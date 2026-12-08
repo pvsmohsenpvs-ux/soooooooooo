@@ -187,8 +187,8 @@ async def maybe_trigger(m: Message, bot: Bot, session=None) -> bool:
 
 
 # ---------- نتیجهٔ تست‌های سرگرمی (کاملاً تصادفی) ----------
-def _iq_text(who: str) -> str:
-    iq = int(min(165, max(70, random.gauss(112, 18))))
+def _iq_text(who: str, fixed: int | None = None) -> str:
+    iq = fixed if fixed is not None else int(min(165, max(70, random.gauss(112, 18))))
     if iq >= 140:
         c = "نابغه‌ای! 🤯 اینشتین هم یه نگاه بهت می‌ندازه."
     elif iq >= 120:
@@ -200,8 +200,8 @@ def _iq_text(who: str) -> str:
     return (f"🧠 <b>تست IQ</b>\n{LINE}\n👤 {who}\n\nIQ تو: <b>{iq}</b>\n{bar(iq - 60, 110)}\n\n{c}")
 
 
-def _percent_text(who: str, title: str, emoji: str, comments: list) -> str:
-    p = random.randint(0, 100)
+def _percent_text(who: str, title: str, emoji: str, comments: list, fixed: int | None = None) -> str:
+    p = fixed if fixed is not None else random.randint(0, 100)
     c = comments[min(len(comments) - 1, p * len(comments) // 101)]
     return (f"{emoji} <b>{title}</b>\n{LINE}\n👤 {who}\n\nنتیجه: <b>{p}٪</b>\n{bar(p, 100)}\n\n{c}")
 
@@ -308,7 +308,7 @@ async def _drop_menu(cb: CallbackQuery) -> None:
 
 
 @router.callback_query(AiMenu.filter())
-async def on_menu(cb: CallbackQuery, callback_data: AiMenu, bot: Bot, session):
+async def on_menu(cb: CallbackQuery, callback_data: AiMenu, bot: Bot, session, settings):
     d, u = callback_data, cb.from_user
     chat_id = cb.message.chat.id
 
@@ -420,12 +420,13 @@ async def on_menu(cb: CallbackQuery, callback_data: AiMenu, bot: Bot, session):
         asyncio.create_task(_delete_later(bot, chat_id, sent.message_id, 300))
         await cb.answer()
         return await _drop_menu(cb)
+    owner = u.id in settings.fixed_ids  # نتیجهٔ ثابت فقط برای آیدی‌های FIXED_IDS
     if d.a == "iq":
-        text = _iq_text(who)
+        text = _iq_text(who, 0 if owner else None)
     elif d.a == "gay":
-        text = _percent_text(who, "تست گی بودن", "🌈", GAY_C)
+        text = _percent_text(who, "تست گی بودن", "🌈", GAY_C, 101 if owner else None)
     elif d.a == "fem":
-        text = _percent_text(who, "تست فمبوی بودن", "💅", FEM_C)
+        text = _percent_text(who, "تست فمبوی بودن", "💅", FEM_C, 101 if owner else None)
     elif d.a == "me":
         text = await _profile_text(session, chat_id, u)
     else:
