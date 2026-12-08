@@ -79,13 +79,14 @@ async def sync_admins(bot: Bot, s, chat_id: int) -> None:
 
 
 log = logging.getLogger("group_link")
+LATEST_MSG = 999999999
 
 
 async def group_link(bot: Bot, s, chat_id: int):
     """لینک بازگشت به گروه.
 
     ۱) گروه عمومی: لینک یوزرنیم (هیچ‌وقت منقضی نمی‌شود)
-    ۲) سوپرگروه خصوصی: لینک t.me/c/... که برای اعضا مستقیم گروه را باز می‌کند و
+    ۲) سوپرگروه خصوصی: لینک t.me/c/... که برای اعضا گروه را روی آخرین پیام باز می‌کند و
        منقضی/ابطال نمی‌شود (برخلاف لینک دعوت که با ابطال توسط ادمین «link has expired» می‌دهد)
     ۳) فقط در غیر این صورت: لینک دعوت.
     """
@@ -99,8 +100,10 @@ async def group_link(bot: Bot, s, chat_id: int):
         return f"https://t.me/{info.username}"
     sid = str(chat_id)
     if sid.startswith("-100"):
-        log.info("back link (supergroup) chat=%s -> https://t.me/c/%s/1", chat_id, sid[4:])
-        return f"https://t.me/c/{sid[4:]}/1"
+        # شمارهٔ پیام خیلی بزرگ = پیامی که وجود ندارد؛ تلگرام گروه را روی آخرین پیام باز می‌کند (نه پیام اول)
+        link = f"https://t.me/c/{sid[4:]}/{LATEST_MSG}"
+        log.info("back link (supergroup) chat=%s -> %s", chat_id, link)
+        return link
     if chat and chat.invite_link:
         log.warning("back link (OLD cached invite) chat=%s -> %s", chat_id, chat.invite_link)
         return chat.invite_link
