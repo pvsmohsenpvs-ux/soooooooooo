@@ -22,12 +22,12 @@ def enabled() -> bool:
     return bool(os.getenv("ANTHROPIC_API_KEY", "").strip())
 
 
-async def ask(question: str):
+async def ask(question: str, system: str | None = None, max_tokens: int = 700):
     """متن پاسخ، یا None اگر کلید تنظیم نشده، یا 'ERR' در خطا."""
     key = os.getenv("ANTHROPIC_API_KEY", "").strip()
     if not key:
         return None
-    payload = {"model": MODEL, "max_tokens": 700, "system": SYSTEM,
+    payload = {"model": MODEL, "max_tokens": max_tokens, "system": system or SYSTEM,
                "messages": [{"role": "user", "content": question[:1500]}]}
     headers = {"x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"}
     try:

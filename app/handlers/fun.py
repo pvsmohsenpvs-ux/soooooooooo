@@ -4,20 +4,22 @@ import random
 import re
 import time
 from contextlib import suppress
+from datetime import datetime
 
 from aiogram import Bot, Router
 from aiogram.exceptions import TelegramAPIError
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 from sqlalchemy import func, select
 
-from app import ai
+from app import ai, hafez
+from app import schedule as sched
 from app.coins import get_wallet
 from app.callbacks import AiMenu
 from app.handlers import ttt
-from app.models import Birthday, Chat, Member
+from app.models import Birthday, Chat, ClassSlot, Member
 from app.features import AI_GUIDE, fmt_bd, is_sleeping, rules_text
 from app.services import get_member, touch_member
-from app.utils import LINE, bar, esc, fmt_left, jfmt, mention, utcnow
+from app.utils import LINE, TZ, bar, esc, fmt_left, jfmt, mention, utcnow
 
 router = Router()
 
@@ -27,6 +29,7 @@ ROLE_NAME = {"teacher": "استاد 🎓", "assistant": "دستیار 🧑‍�
 DAILY_AI_LIMIT = 25
 _cooldown: dict = {}
 _ai_daily: dict = {}
+_fal_daily: dict = {}   # (user, تاریخ تهران) -> تعداد فال امروز
 _lookup: dict = {}   # (chat, user) -> زمان انقضای انتظار برای آیدی «لقب و نقش»
 ID_RE = re.compile(r"^(?:\d{5,15}|@?[A-Za-z0-9_]{4,32})$")
 
@@ -46,7 +49,7 @@ async def _delete_later(bot: Bot, chat_id: int, message_id: int, delay: int) -> 
         await bot.delete_message(chat_id, message_id)
 
 
-VIEWS = {"c_t": "tests", "c_g": "games", "c_p": "profile", "c_r": "rules", "c_ttt": "ttt", "c_tb": "tttbot"}
+VIEWS = {"c_t": "tests", "c_g": "games", "c_p": "profile", "c_r": "rules", "c_ttt": "ttt", "c_tb": "tttbot", "c_s": "sched"}
 VIEW_TEXT = {
     "home": f"🤖 <b>دستیار هوشمند کلاس</b>\n{LINE}\nیکی از دسته‌ها را انتخاب کن 👇",
     "tests": f"🎮 <b>تست‌ها</b>\n{LINE}\nیکی را انتخاب کن 👇",
@@ -55,6 +58,7 @@ VIEW_TEXT = {
     "tttbot": f"🤖 <b>بازی با ربات</b>\n{LINE}\nسطح ربات را انتخاب کن 👇\n\n"
               "😌 راحت: ربات تصادفی بازی می‌کند\n🙂 نرمال: برد و بلاک را بلد است\n"
               "😈 سخت: بی‌نقص؛ نمی‌شود بردش\n🇮🇷 ایران مود: بی‌نقص و گاهی دوتا حرکت می‌زند!",
+    "sched": f"📅 <b>برنامهٔ کلاسی</b>\n{LINE}\nکدوم رو می‌خوای؟ 👇",
     "profile": f"👤 <b>پروفایل و لیدربورد</b>\n{LINE}\nیکی را انتخاب کن 👇",
     "rules": f"📜 <b>قوانین و راهنما</b>\n{LINE}\nیکی را انتخاب کن 👇",
 }
@@ -70,20 +74,65 @@ def menu_markup(uid: int, view: str = "home") -> InlineKeyboardMarkup:
         rows = [[b("👥 بازی با کاربر", "ttt_u"), b("🤖 بازی با ربات", "c_tb")]]
     elif view == "tttbot":
         rows = [[b("😌 راحت", "tb_e"), b("🙂 نرمال", "tb_n")], [b("😈 سخت", "tb_h"), b("🇮🇷 ایران مود", "tb_i")]]
+    elif view == "sched":
+        rows = [[b("📅 امروز", "s_t"), b("🌅 فردا", "s_n")], [b("🗓 کل هفته", "s_w")]]
     elif view == "profile":
         rows = [[b("👤 پروفایل من", "me"), b("🏆 لیدربورد فعالیت", "board")], [b("🏷 لقب و نقش بچه‌ها", "roles")]]
     elif view == "rules":
         rows = [[b("📜 قوانین", "rules"), b("📖 راهنما", "help")], [b("🚫 بن‌شده و سکوت‌شده", "bans")]]
     else:
         return InlineKeyboardMarkup(inline_keyboard=[
-            [b("🎮 تست‌ها", "c_t")], [b("🎯 بازی‌ها", "c_g")], [b("👤 پروفایل و لیدربورد", "c_p")], [b("📜 قوانین و راهنما", "c_r")],
+            [b("🎮 تست‌ها", "c_t")], [b("🎯 بازی‌ها", "c_g")],
+            [b("🔮 فال حافظ", "fal"), b("📅 برنامهٔ کلاسی", "c_s")], [b("👤 پروفایل و لیدربورد", "c_p")], [b("📜 قوانین و راهنما", "c_r")],
             [b("✖️ بستن منو", "close")]])
     back = {"ttt": "c_g", "tttbot": "c_ttt"}.get(view, "home")  # بازگشت به یک مرحله قبل
     rows.append([b("🔙 بازگشت", back), b("✖️ بستن منو", "close")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-async def maybe_trigger(m: Message, bot: Bot) -> bool:
+SCHED_KIND = {"s_t": "today", "s_n": "tomorrow", "s_w": "week"}
+
+
+async def post_schedule(bot: Bot, session, chat_id: int, kind: str):
+    """برنامهٔ امروز/فردا/هفته را در گروه می‌فرستد. اگر نشد، متن خطا را برمی‌گرداند."""
+    if _cool(("sch", chat_id, kind), 15):
+        return "⏳ همین الان برنامه رو فرستادم؛ چند ثانیه صبر کن."
+    slots = (await session.scalars(select(ClassSlot).where(ClassSlot.chat_id == chat_id))).all()
+    now = datetime.now(TZ).replace(tzinfo=None)
+    if not slots:
+        text = sched.week_text([]) + "\n\n💡 استاد یا ادمین باید برنامه را از پنل مدیریت ثبت کند."
+    elif kind == "week":
+        text = sched.week_text(slots, sched.weekday_of(now))
+    else:
+        text = sched.day_text(slots, now, 0 if kind == "today" else 1)
+    sent = await bot.send_message(chat_id, text)
+    asyncio.create_task(_delete_later(bot, chat_id, sent.message_id, 300))
+    return None
+
+
+async def send_fal(bot: Bot, chat_id: int, u):
+    """فال حافظ در گروه. اگر نشد، متن خطا را برمی‌گرداند."""
+    if not hafez.available():
+        return "📚 دیوان حافظ هنوز روی ربات بارگذاری نشده؛ ادمین باید فایل app/data/hafez.txt را اضافه کند."
+    today = datetime.now(TZ).date().isoformat()
+    key = (u.id, today)
+    if _fal_daily.get(key, 0) >= hafez.DAILY_LIMIT:
+        return f"🌙 امروز {hafez.DAILY_LIMIT} تا فال گرفتی؛ حافظ می‌گه «صبر پیشه کن» 😄 فردا دوباره بیا."
+    if len(_fal_daily) > 5000:  # پاکسازی روزهای قبل
+        for k in [k for k in _fal_daily if k[1] != today]:
+            _fal_daily.pop(k, None)
+    idx, g = hafez.pick()
+    _fal_daily[key] = _fal_daily.get(key, 0) + 1
+    markup = None
+    if ai.enabled():
+        markup = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
+            text="✨ تفسیر فال", callback_data=AiMenu(u=u.id, a=f"ft{idx}").pack())]])
+    sent = await bot.send_message(chat_id, hafez.fal_text(mention(u.id, u.full_name), g), reply_markup=markup)
+    asyncio.create_task(_delete_later(bot, chat_id, sent.message_id, 900))
+    return None
+
+
+async def maybe_trigger(m: Message, bot: Bot, session=None) -> bool:
     """اگر پیام با «ai» شروع شود: منو یا پاسخ هوش مصنوعی. True یعنی مصرف شد."""
     mt = AI_RE.match(m.text or m.caption or "")
     if not mt:
@@ -99,6 +148,20 @@ async def maybe_trigger(m: Message, bot: Bot) -> bool:
             reply_markup=menu_markup(u.id))
         # اگر صاحب منو تا ۵ دقیقه از قابلیتی استفاده نکرد، پیام منو پاک می‌شود
         asyncio.create_task(_delete_later(bot, m.chat.id, sent.message_id, 300))
+        return True
+
+    kind = sched.intent(question)  # «ai برنامه»، «ai امروز چه کلاسی داریم؟» و ...
+    if kind and session is not None:
+        err = await post_schedule(bot, session, m.chat.id, kind)
+        if err:
+            note = await m.answer(err)
+            asyncio.create_task(_delete_later(bot, m.chat.id, note.message_id, 15))
+        return True
+    if hafez.is_fal_request(question):  # «ai فال»
+        err = await send_fal(bot, m.chat.id, u)
+        if err:
+            note = await m.answer(err)
+            asyncio.create_task(_delete_later(bot, m.chat.id, note.message_id, 20))
         return True
 
     if _cool(("ask", m.chat.id, u.id), 15):
@@ -300,6 +363,37 @@ async def on_menu(cb: CallbackQuery, callback_data: AiMenu, bot: Bot, session):
 
     if _cool(("menu", chat_id, u.id), 8):
         return await cb.answer("⏳ چند ثانیه صبر کن!", show_alert=True)
+    if d.a in SCHED_KIND:  # برنامهٔ کلاسی
+        err = await post_schedule(bot, session, chat_id, SCHED_KIND[d.a])
+        if err:
+            return await cb.answer(err, show_alert=True)
+        await cb.answer()
+        return await _drop_menu(cb)
+    if d.a == "fal":  # فال حافظ
+        err = await send_fal(bot, chat_id, u)
+        if err:
+            return await cb.answer(err, show_alert=True)
+        await cb.answer()
+        return await _drop_menu(cb)
+    if d.a.startswith("ft") and d.a[2:].isdigit():  # تفسیر فال با هوش مصنوعی (فقط برای صاحب فال)
+        g = hafez.get(int(d.a[2:]))
+        if g is None:
+            return await cb.answer("غزل پیدا نشد.", show_alert=True)
+        if _cool(("faltaf", chat_id, cb.message.message_id), 60):
+            return await cb.answer("⏳ تفسیر در حال آماده شدن است.", show_alert=True)
+        day = (u.id, time.strftime("%Y-%m-%d"))
+        if _ai_daily.get(day, 0) >= DAILY_AI_LIMIT:
+            return await cb.answer(f"📵 سقف امروزت ({DAILY_AI_LIMIT} سؤال) پر شده؛ فردا دوباره بیا.", show_alert=True)
+        _ai_daily[day] = _ai_daily.get(day, 0) + 1
+        await cb.answer("✨ دارم تفسیر می‌کنم...")
+        ans = await ai.ask(hafez.verses_plain(g), system=hafez.FAL_SYSTEM, max_tokens=450)
+        if not ans or ans == "ERR":
+            note = await bot.send_message(chat_id, "😵 الان نتوانستم تفسیر کنم؛ چند لحظهٔ دیگر دوباره بزن.")
+            asyncio.create_task(_delete_later(bot, chat_id, note.message_id, 20))
+            return
+        with suppress(TelegramAPIError):
+            await cb.message.edit_text(f"{cb.message.html_text}\n\n🧿 <b>تفسیر</b>\n{esc(ans)[:1500]}", reply_markup=None)
+        return
     if d.a == "roles":  # آیدی کاربر را می‌خواهد و بعد لقب و نقشش را می‌گوید
         _lookup[(chat_id, u.id)] = time.monotonic() + 120
         sent = await bot.send_message(

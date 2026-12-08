@@ -9,16 +9,17 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import (BotCommand, BotCommandScopeChat, CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton, Message,
                            ReplyKeyboardMarkup)
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 
 from app import moderation
+from app import schedule as sched
 from app.coins import ENTRY_FEE, PRIZE, START_COINS, Wallet, get_wallet, reset_coins, top_members
 from app.callbacks import CapOk, Menu
 from app.config import Settings
 from app.handlers import group as group_mod
 from app.features import (AI_GUIDE, SLEEP_TEXT, WAKE_TEXT, is_sleeping, next_wake, DEFAULT_RULES, announce_text, assignment_text, FLOOD_LIMIT, FLOOD_WINDOW, bd_markup, countdown_text, days_until_birthday,
                           fmt_bd, jtoday, parse_birthday, rules_text)
-from app.models import Assignment, AuditLog, Birthday, Chat, Countdown, Member
+from app.models import Assignment, AuditLog, Birthday, Chat, ClassSlot, Countdown, Member
 from app.services import (STAFF_ROLES, audit, can_admin, can_manage, get_member, group_link, role_of,
                           staff_chats)
 from app.utils import LINE, bar, esc, fmt_left, fmt_minutes, jfmt, jparse, mention, utcnow
@@ -55,6 +56,7 @@ class Form(StatesGroup):
     rules = State()
     title = State()
     reason = State()
+    s_add = State()
 
 
 # ---------- ابزارهای UI ----------
@@ -169,7 +171,8 @@ def group_view(chat: Chat, key: str):
     if key == "class":
         title, rows = "📝 <b>تکالیف کلاس و اطلاعیه‌ها</b>", [
             [btn("📝 تکالیف کلاس", a="asg", c=cid), btn("📢 ارسال اطلاعیه", a="ann", c=cid)],
-            [btn("⏳ شمارش معکوس", a="cd", c=cid), btn("🎂 تولد بچه‌ها", a="bds", c=cid)]]
+            [btn("⏳ شمارش معکوس", a="cd", c=cid), btn("🎂 تولد بچه‌ها", a="bds", c=cid)],
+            [btn("📅 برنامه هفتگی کلاس", a="sch", c=cid)]]
     elif key == "set":
         title, rows = "🛡 <b>تنظیمات گروه و فهرست گروه‌ها</b>", [
             [btn("🛡 تنظیمات گروه", a="set", c=cid)], [btn("🏠 فهرست گروه‌ها", a="chats")]]
@@ -1438,3 +1441,156 @@ async def rules_reset(cb: CallbackQuery, callback_data: Menu, session, settings:
     text, markup = rules_view(chat)
     await show(cb, text, markup)
     await cb.answer("↩️ به پیش‌فرض برگشت.")
+
+
+# ---------- برنامهٔ هفتگی ----------
+async def schedule_view(s, chat: Chat):
+    cid = chat.id
+    slots = (await s.scalars(select(ClassSlot).where(ClassSlot.chat_id == cid))).all()
+    text = (f"📅 ❖ <b>برنامهٔ هفتگی کلاس</b> ❖\n{LINE}\n"
+            "بچه‌ها با نوشتن <code>ai برنامه</code> یا از منوی ai، برنامهٔ امروز، فردا و کل هفته را می‌بینند.\n"
+            f"{THIN}\n" + sched.week_text(slots, head=False))
+    rows = [[btn("➕ افزودن کلاس", a="sch_new", c=cid)], [btn("📥 بارگذاری برنامهٔ کلاس ۱۰۴", a="sch_104", c=cid)]]
+    if slots:
+        rows += [[btn("🗑 حذف کلاس", a="sch_del", c=cid), btn("🧹 پاک‌کردن همه", a="sch_clr", c=cid)],
+                 [btn("📤 ارسال برنامه به گروه", a="sch_send", c=cid)]]
+    rows.append([btn("🔙 بازگشت", a="grp", c=cid, v="class")])
+    return text, kb(*rows)
+
+
+@router.callback_query(Menu.filter(F.a == "sch"))
+async def sch(cb: CallbackQuery, callback_data: Menu, session, state: FSMContext):
+    await state.clear()
+    text, markup = await schedule_view(session, await session.get(Chat, callback_data.c))
+    await show(cb, text, markup)
+    await cb.answer()
+
+
+@router.callback_query(Menu.filter(F.a == "sch_new"))
+async def sch_new(cb: CallbackQuery, callback_data: Menu, state: FSMContext):
+    await state.clear()
+    c = callback_data.c
+    days = [btn(name, a="sch_day", c=c, v=str(i)) for i, name in enumerate(sched.DAYS)]
+    await show(cb, f"📅 ❖ <b>افزودن کلاس</b> ❖\n{LINE}\nکلاس برای کدام روز هفته است؟ 👇",
+               kb(days[:3], days[3:6], days[6:], [btn("❌ لغو", a="sch", c=c)]))
+    await cb.answer()
+
+
+@router.callback_query(Menu.filter(F.a == "sch_day"))
+async def sch_day(cb: CallbackQuery, callback_data: Menu, session, state: FSMContext):
+    d = callback_data
+    if not (d.v.isdigit() and 0 <= int(d.v) <= 6):
+        return await cb.answer()
+    if await count(session, ClassSlot, ClassSlot.chat_id == d.c) >= sched.MAX_SLOTS:
+        return await cb.answer(f"سقف {sched.MAX_SLOTS} کلاس پر شده؛ چند مورد را حذف کنید.", show_alert=True)
+    await state.set_state(Form.s_add)
+    await state.update_data(chat_id=d.c, day=int(d.v))
+    await show(cb, f"📅 ❖ <b>کلاس‌های {sched.DAYS[int(d.v)]}</b> ❖\n{LINE}\n"
+                   "✍️ هر کلاس را در یک خط بفرستید (می‌توانید چند خط را یکجا بفرستید):\n\n"
+                   f"<code>{sched.EXAMPLE}</code>\n\n"
+                   "▸ جداکننده <code>|</code> یا <code>،</code> است\n"
+                   "▸ به‌جای ساعت، شمارهٔ زنگ را بنویسید؛ درس دو زنگه را مثل <code>3-4</code> بنویسید\n"
+                   "▸ مکان و استاد اختیاری‌اند\n❌ لغو: /cancel",
+               kb([btn("❌ لغو", a="sch", c=d.c)]))
+    await cb.answer()
+
+
+@router.message(Form.s_add, F.text)
+async def sch_add(m: Message, state: FSMContext, session):
+    data = await state.get_data()
+    cid, day = data["chat_id"], data["day"]
+    ok, errors = sched.parse_slot_lines(m.text)
+    room = sched.MAX_SLOTS - await count(session, ClassSlot, ClassSlot.chat_id == cid)
+    ok = ok[:max(room, 0)]
+    if not ok:
+        bad = "\n".join(f"• {esc(e)}" for e in errors[:5]) or f"سقف {sched.MAX_SLOTS} کلاس پر شده است."
+        return await m.answer(f"❌ چیزی ثبت نشد:\n{bad}\n\nدوباره بفرستید، مثل:\n<code>{sched.EXAMPLE}</code>\n❌ لغو: /cancel")
+    for it in ok:
+        session.add(ClassSlot(chat_id=cid, weekday=day, **it))
+    await session.flush()
+    await audit(session, cid, m.from_user.id, m.from_user.full_name, "sch_add", None, f"{sched.DAYS[day]}: {len(ok)} کلاس")
+    await state.clear()
+    note = f"✅ {len(ok)} کلاس برای <b>{sched.DAYS[day]}</b> ثبت شد."
+    if errors:
+        note += "\n⚠️ این خط‌ها رد شدند:\n" + "\n".join(f"• {esc(e)}" for e in errors[:5])
+    text, markup = await schedule_view(session, await session.get(Chat, cid))
+    await m.answer(f"{note}\n{LINE}\n{text}", reply_markup=markup)
+
+
+@router.callback_query(Menu.filter(F.a == "sch_del"))
+async def sch_del(cb: CallbackQuery, callback_data: Menu, session):
+    d = callback_data
+    slots = sorted((await session.scalars(select(ClassSlot).where(ClassSlot.chat_id == d.c))).all(),
+                   key=lambda x: (x.weekday, x.start_min))
+    if not slots:
+        return await cb.answer("برنامه‌ای ثبت نشده است.", show_alert=True)
+    pages = max(1, -(-len(slots) // PAGE))
+    page = min(max(d.p, 0), pages - 1)
+    rows = [[btn(f"🗑 {sched.DAYS[x.weekday]} {sched.period_label(x)} · {x.title[:18]}", a="sch_rm", c=d.c, u=x.id)]
+            for x in slots[page * PAGE:(page + 1) * PAGE]]
+    if pages > 1:
+        rows.append(pager("sch_del", d.c, page, pages))
+    rows.append([btn("🔙 بازگشت", a="sch", c=d.c)])
+    await show(cb, f"🗑 ❖ <b>حذف کلاس</b> ❖\n{LINE}\nکلاسی را که می‌خواهید حذف شود انتخاب کنید 👇", kb(*rows))
+    await cb.answer()
+
+
+@router.callback_query(Menu.filter(F.a == "sch_rm"))
+async def sch_rm(cb: CallbackQuery, callback_data: Menu, session):
+    d = callback_data
+    x = await session.get(ClassSlot, d.u)
+    if not x or x.chat_id != d.c:
+        return await cb.answer("پیدا نشد.", show_alert=True)
+    if d.v != "1":
+        return await show(cb, f"🗑 ❖ <b>حذف کلاس</b> ❖\n{LINE}\n«{esc(x.title)}» ({sched.DAYS[x.weekday]}، {sched.period_label(x)}) حذف شود؟",
+                          kb([btn("✅ حذف", a="sch_rm", c=d.c, u=d.u, v="1")], [btn("↩️ انصراف", a="sch_del", c=d.c)]))
+    await audit(session, d.c, cb.from_user.id, cb.from_user.full_name, "sch_del", None, x.title)
+    await session.delete(x)
+    await session.flush()
+    text, markup = await schedule_view(session, await session.get(Chat, d.c))
+    await show(cb, text, markup)
+    await cb.answer("🗑 حذف شد.")
+
+
+@router.callback_query(Menu.filter(F.a == "sch_clr"))
+async def sch_clr(cb: CallbackQuery, callback_data: Menu, session):
+    d = callback_data
+    if d.v != "1":
+        return await show(cb, f"🧹 ❖ <b>پاک‌کردن برنامه</b> ❖\n{LINE}\nهمهٔ کلاس‌های برنامهٔ هفتگی حذف شود؟ (مثلاً برای شروع ترم جدید)",
+                          kb([btn("✅ بله، همه حذف شود", a="sch_clr", c=d.c, v="1")], [btn("↩️ انصراف", a="sch", c=d.c)]))
+    await session.execute(delete(ClassSlot).where(ClassSlot.chat_id == d.c))
+    await audit(session, d.c, cb.from_user.id, cb.from_user.full_name, "sch_clear", None, "")
+    text, markup = await schedule_view(session, await session.get(Chat, d.c))
+    await show(cb, text, markup)
+    await cb.answer("🧹 برنامه پاک شد.")
+
+
+@router.callback_query(Menu.filter(F.a == "sch_send"))
+async def sch_send(cb: CallbackQuery, callback_data: Menu, session, bot: Bot):
+    d = callback_data
+    slots = (await session.scalars(select(ClassSlot).where(ClassSlot.chat_id == d.c))).all()
+    if not slots:
+        return await cb.answer("برنامه‌ای ثبت نشده است.", show_alert=True)
+    try:
+        await bot.send_message(d.c, sched.week_text(slots))
+    except TelegramAPIError as e:
+        return await cb.answer(f"❌ {e.message}"[:190], show_alert=True)
+    await audit(session, d.c, cb.from_user.id, cb.from_user.full_name, "sch_send", None, "")
+    await cb.answer("📤 در گروه ارسال شد.")
+
+
+@router.callback_query(Menu.filter(F.a == "sch_104"))
+async def sch_104(cb: CallbackQuery, callback_data: Menu, session):
+    d = callback_data
+    if d.v != "1":
+        return await show(cb, f"📥 ❖ <b>بارگذاری برنامهٔ کلاس ۱۰۴</b> ❖\n{LINE}\nبرنامهٔ هفتگی ۱۰۴ (دهم کامپیوتر) ثبت شود؟\n"
+                              "⚠️ اگر برنامه‌ای از قبل ثبت شده باشد، با این برنامه جایگزین می‌شود.",
+                          kb([btn("✅ بله، بارگذاری شود", a="sch_104", c=d.c, v="1")], [btn("↩️ انصراف", a="sch", c=d.c)]))
+    await session.execute(delete(ClassSlot).where(ClassSlot.chat_id == d.c))
+    for it in sched.class104_slots():
+        session.add(ClassSlot(chat_id=d.c, **it))
+    await session.flush()
+    await audit(session, d.c, cb.from_user.id, cb.from_user.full_name, "sch_104", None, "")
+    text, markup = await schedule_view(session, await session.get(Chat, d.c))
+    await show(cb, text, markup)
+    await cb.answer("✅ برنامهٔ ۱۰۴ بارگذاری شد.")

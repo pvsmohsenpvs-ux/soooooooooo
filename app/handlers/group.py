@@ -229,4 +229,4 @@ async def on_message(m: Message, bot: Bot, session, settings: Settings):
         return
     if await fun.maybe_lookup(m, bot, session, settings.admin_ids):
         return
-    await fun.maybe_trigger(m, bot)
+    await fun.maybe_trigger(m, bot, session)

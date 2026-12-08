@@ -97,3 +97,17 @@ class BdPin(Base):
     chat_id: Mapped[int] = mapped_column(BigInteger, index=True)
     message_id: Mapped[int] = mapped_column(BigInteger)
     day: Mapped[str] = mapped_column(String(10))
+
+
+class ClassSlot(Base):
+    """یک درس در برنامهٔ هفتگی. weekday: ۰=شنبه ... ۶=جمعه؛ start_min / end_min = شمارهٔ اولین و آخرین زنگ."""
+    __tablename__ = "class_slots"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    chat_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    weekday: Mapped[int] = mapped_column(Integer)
+    start_min: Mapped[int] = mapped_column(Integer)
+    end_min: Mapped[int] = mapped_column(Integer)
+    title: Mapped[str] = mapped_column(String(120))
+    place: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    teacher: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
