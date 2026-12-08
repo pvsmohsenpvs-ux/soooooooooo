@@ -47,15 +47,18 @@ def _kickoff(m: dict) -> datetime | None:
         return None
 
 
-async def today_matches():
-    """لیست بازی‌های امروز (به وقت تهران)؛ None اگر دریافت نشد."""
+def _day_bounds():
+    now = datetime.now(TZ)
+    start = now.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+    return now.astimezone(timezone.utc), start, start + timedelta(days=1)
+
+
+async def _window():
+    """همهٔ بازی‌های دیروز تا فردا (یک درخواست برای هر سه لیست؛ کش ۲ دقیقه)؛ None اگر دریافت نشد."""
     hit = _cache.get("list")
     if hit and time.monotonic() - hit[0] < LIST_TTL:
         return hit[1]
-    now = datetime.now(TZ)
-    now_utc = now.astimezone(timezone.utc)
-    start = now.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
-    end = start + timedelta(days=1)
+    _, start, end = _day_bounds()
     # API روی «روز UTC» فیلتر می‌کند؛ بازه را کمی بازتر می‌گیریم و خودمان با وقت تهران جدا می‌کنیم
     params = {"dateFrom": (start - timedelta(days=1)).date().isoformat(), "dateTo": (end + timedelta(days=1)).date().isoformat()}
     comps = os.getenv("FOOTBALL_COMPETITIONS", "").strip()
@@ -64,15 +67,33 @@ async def today_matches():
     data = await _get("/matches", params)
     if data is None:
         return None
+    out = sorted(data.get("matches", []), key=lambda m: m["utcDate"])
+    _cache["list"] = (time.monotonic(), out)
+    return out
+
+
+async def today_matches():
+    """بازی‌های امروز (به وقت تهران)؛ None اگر دریافت نشد."""
+    allm = await _window()
+    if allm is None:
+        return None
+    now_utc, start, end = _day_bounds()
     out = []
-    for m in data.get("matches", []):
+    for m in allm:
         k = _kickoff(m)
         # بازی‌های امروز + بازی‌هایی که در ۴ ساعت اخیر شروع شده‌اند (مثلاً بازی ساعت ۲۳:۳۰ که بعد از نیمه‌شب هنوز ادامه دارد)
         if k and (start <= k < end or now_utc - timedelta(hours=4) <= k < end):
             out.append(m)
-    out.sort(key=lambda m: m["utcDate"])
-    _cache["list"] = (time.monotonic(), out)
     return out
+
+
+async def tomorrow_matches():
+    """بازی‌های فردا (به وقت تهران)؛ None اگر دریافت نشد."""
+    allm = await _window()
+    if allm is None:
+        return None
+    _, _, end = _day_bounds()
+    return [m for m in allm if (k := _kickoff(m)) and end <= k < end + timedelta(days=1)]
 
 
 async def match(match_id: int):
@@ -118,9 +139,8 @@ def _goals(m: dict):
 def button_label(m: dict, popular: bool = False) -> str:
     h, a = _goals(m)
     mn, approx = _min(m) if _kind(m) == "live" else (None, False)
-    t = fa.button(_kind(m), _name(m["homeTeam"]), _name(m["awayTeam"]), h, a, _hm(m),
-                  fa.minute_text(mn, approx=approx))
-    return ("🟡 " + t)[:62] if popular else t
+    return fa.button(_kind(m), _name(m["homeTeam"]), _name(m["awayTeam"]), h, a, _hm(m),
+                     fa.minute_text(mn, approx=approx), popular)
 
 
 def popup_text(m: dict) -> str:
@@ -146,24 +166,23 @@ def popular_ids(games: list, n: int = 3) -> set:
             if fa.popularity(_name(m["homeTeam"]), _name(m["awayTeam"]), (m.get("competition") or {}).get("code", ""))}
 
 
-def sections(games: list, limit: int = 20):
-    """[(عنوان بخش, [(بازی, محبوب؟)])]: اول زنده‌ها (محبوب‌ها بالاتر و پین)، بعد محبوب‌های دیگر، بعد بقیه."""
-    pop = popular_ids(games)
-    live = [m for m in games if _kind(m) in ("live", "ht")]
-    live.sort(key=lambda m: (m["id"] not in pop,))      # sort پایدار است؛ ترتیب ساعت حفظ می‌شود
+def sections(today: list, tomorrow: list, limit: int = 30):
+    """[(عنوان بخش, [(بازی, محبوب؟)])] به ترتیب: زنده‌ها، بازی‌های امروز، بازی‌های فردا.
+    در هر بخش ۳ بازی محبوب بالا و پین می‌شوند (علامت 🟡)."""
+    pop = popular_ids(today)
+    pop_t = popular_ids(tomorrow)
+    live = [m for m in today if _kind(m) in ("live", "ht")]
     live_ids = {m["id"] for m in live}
-    pop_rest = [m for m in games if m["id"] in pop and m["id"] not in live_ids]
-    shown = live_ids | {m["id"] for m in pop_rest}
-    rest = [m for m in games if m["id"] not in shown]
+    later = [m for m in today if m["id"] not in live_ids]
+    first = lambda ms, ids: sorted(ms, key=lambda m: m["id"] not in ids)   # sort پایدار؛ ترتیب ساعت حفظ می‌شود
     out = []
     if live:
-        out.append(("🔴 ━━ زنده‌ها ━━ 🔴", [(m, m["id"] in pop) for m in live]))
-    if pop_rest:
-        out.append(("🟡 ━━ بازی‌های محبوب ━━ 🟡", [(m, True) for m in pop_rest]))
-    if rest:
-        out.append(("⚽ ━━ بازی‌های امروز ━━ ⚽" if out else "⚽ ━━ بازی‌های امروز ━━", [(m, False) for m in rest]))
-    # سقف تعداد دکمه‌ها؛ زنده‌ها و محبوب‌ها اول می‌آیند پس بریده نمی‌شوند
-    left, res = limit, []
+        out.append((fa.RLM + "🔴 ━━ زنده‌ها ━━ 🔴", [(m, m["id"] in pop) for m in first(live, pop)]))
+    if later:
+        out.append((fa.RLM + "📅 ━━ بازی‌های امروز ━━ 📅", [(m, m["id"] in pop) for m in first(later, pop)]))
+    if tomorrow:
+        out.append((fa.RLM + "🌅 ━━ بازی‌های فردا ━━ 🌅", [(m, m["id"] in pop_t) for m in first(tomorrow, pop_t)]))
+    left, res = limit, []   # سقف تعداد دکمه‌ها؛ از ته لیست بریده می‌شود
     for head, items in out:
         items = items[:max(left, 0)]
         if items:

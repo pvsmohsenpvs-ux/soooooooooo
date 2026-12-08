@@ -8,6 +8,7 @@ import unicodedata
 
 from app.utils import bar
 
+RLM = "\u200f"   # علامت راست‌به‌چپ؛ با اسم انگلیسی هم ایموجی اول متن سمت راست می‌ماند
 _FA_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
 
 # (کلید لاتین به‌صورت کلمهٔ کامل، اسم فارسی) — موارد خاص‌تر اول
@@ -140,13 +141,14 @@ def minute_text(minute, extra=None, approx: bool = False) -> str:
     return fa_digits(t) + "'"
 
 
-def button(kind: str, home: str, away: str, hg, ag, hm: str, minute: str = "") -> str:
+def button(kind: str, home: str, away: str, hg, ag, hm: str, minute: str = "", popular: bool = False) -> str:
     """متن دکمهٔ بازی: kind ∈ live | ht | ft | ns | other"""
     mark = {"live": "🔴", "ht": "⏸", "ft": "✅"}.get(kind, "🕒" if kind == "ns" else "⚠️")
+    mark = f"{mark} 🟡" if popular else mark   # نشانهٔ وضعیت همیشه اول (سمت راست)، بعد علامت محبوب
     if kind in ("live", "ht", "ft") and hg is not None and ag is not None:
         tail = f"  ·  {minute}" if kind == "live" and minute else ""
-        return f"{mark} {home}  {fa_digits(hg)} - {fa_digits(ag)}  {away}{tail}"[:60]
-    return f"{mark} {fa_digits(hm)}  {home} - {away}"[:60]
+        return f"{RLM}{mark} {home}  {fa_digits(hg)} - {fa_digits(ag)}  {away}{tail}"[:62]
+    return f"{RLM}{mark} {fa_digits(hm)}  {home} - {away}"[:62]
 
 
 def card(home: str, away: str, hg, ag, kind: str, hm: str, comp: str = "", minute: str = "",
@@ -171,7 +173,7 @@ def card(home: str, away: str, hg, ag, kind: str, hm: str, comp: str = "", minut
     head = [f"🏆 {comp}", sep] if comp else []
     foot_l = [foot] if foot else []
     for tries in ([head, core, bar_line, foot_l], [head, core, bar_line], [head, core], [core]):
-        out = "\n".join(x for part in tries for x in part)
+        out = "\n".join(RLM + x for part in tries for x in part)
         if len(out) <= 200:
             return out
     return out[:200]

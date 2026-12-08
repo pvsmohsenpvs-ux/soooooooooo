@@ -421,14 +421,15 @@ async def on_menu(cb: CallbackQuery, callback_data: AiMenu, bot: Bot, session, s
             if not football.enabled():
                 return await cb.answer("🌍 کلید سرویس فوتبال خارجی تنظیم نشده.", show_alert=True)
             games = await football.today_matches()
-            if not games:
+            tom = await football.tomorrow_matches()
+            if not (games or tom):
                 return await cb.answer("⚠️ الان به سرویس فوتبال وصل نشدم؛ کمی بعد دوباره امتحان کن." if games is None
-                                       else "🌍 امروز بازی‌ای توی لیگ‌های پشتیبانی‌شده نیست.", show_alert=True)
+                                       else "🌍 امروز و فردا بازی‌ای توی لیگ‌های پشتیبانی‌شده نیست.", show_alert=True)
             rows = []
-            for head, items in football.sections(games):
+            for head, items in football.sections(games or [], tom or []):
                 rows.append(mk(head, "nop"))
                 rows += [mk(football.button_label(g, pop), f"fm{g['id']}") for g, pop in items]
-            head = "🌍 <b>فوتبال خارجی · بازی‌های امروز</b>"
+            head = "🌍 <b>فوتبال خارجی</b>"
         rows.append([_btn("🔙 بازگشت", AiMenu(u=d.u, a="c_fb").pack()),
                      _btn("✖️ بستن منو", AiMenu(u=d.u, a="close").pack(), "danger")])
         with suppress(TelegramAPIError):
