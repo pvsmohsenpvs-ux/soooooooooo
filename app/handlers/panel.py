@@ -24,9 +24,10 @@ from app.services import (STAFF_ROLES, audit, can_admin, can_manage, get_member,
                           staff_chats)
 from app.utils import LINE, bar, esc, fmt_left, fmt_minutes, jfmt, jparse, mention, utcnow
 
-# ظاهر پنل: خط‌های تزئینی (فقط در همین فایل؛ جای دیگری تأثیری ندارد)
-LINE = "✦━━━━━━━━━━━━━━━━✦"
-THIN = "┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈"
+# ظاهر پنل (فقط در همین فایل؛ جای دیگری تأثیری ندارد)
+LINE = "┄┄┄┄┄┄┄┄┄┄┄┄┄┄"   # خط جداکنندهٔ نازک
+THIN = ""                # فاصلهٔ خالی بین بخش‌ها
+P, G, R = "primary", "success", "danger"   # رنگ دکمه‌ها: آبی / سبز / قرمز
 
 PAGE = 8
 ROLE_ICON = {"teacher": "🎓", "assistant": "🧑‍🏫", "student": "👤"}
@@ -60,8 +61,19 @@ class Form(StatesGroup):
 
 
 # ---------- ابزارهای UI ----------
-def btn(text: str, **kw) -> InlineKeyboardButton:
-    return InlineKeyboardButton(text=text, callback_data=Menu(**kw).pack())
+def btn(text: str, st=None, **kw) -> InlineKeyboardButton:
+    """st: رنگ دکمه (P آبی، G سبز، R قرمز؛ بدون مقدار = پیش‌فرض تلگرام)"""
+    return InlineKeyboardButton(text=text, callback_data=Menu(**kw).pack(), style=st)
+
+
+def head(icon: str, title: str) -> str:
+    """تیتر پیام"""
+    return f"<b>{icon} {title}</b>"
+
+
+def card(*lines: str) -> str:
+    """کادر نقل‌قول برای گروه‌بندی اطلاعات"""
+    return "<blockquote>" + "\n".join(lines) + "</blockquote>"
 
 
 def kb(*rows) -> InlineKeyboardMarkup:
@@ -83,10 +95,10 @@ async def count(s, model, *conds) -> int:
 def pager(a: str, c: int, page: int, pages: int):
     nav = []
     if page > 0:
-        nav.append(btn("◀️", a=a, c=c, p=page - 1))
-    nav.append(btn(f"{page + 1}/{pages}", a="noop"))
+        nav.append(btn("قبلی", a=a, c=c, p=page - 1))
+    nav.append(btn(f"{page + 1} / {pages}", a="noop"))
     if page < pages - 1:
-        nav.append(btn("▶️", a=a, c=c, p=page + 1))
+        nav.append(btn("بعدی", a=a, c=c, p=page + 1))
     return nav
 
 
@@ -107,13 +119,13 @@ router.callback_query.middleware(PanelGuard())
 # ---------- منوی اصلی ----------
 def add_group_button(username: str) -> InlineKeyboardButton:
     return InlineKeyboardButton(
-        text="➕ افزودن ربات به گروه",
+        text="➕ افزودن ربات به گروه", style=G,
         url=f"https://t.me/{username}?startgroup=true&admin=delete_messages+restrict_members+pin_messages+invite_users")
 
 
 def main_keyboard(is_staff: bool) -> ReplyKeyboardMarkup:
     """دکمه‌های همیشگی زیر کادر نوشتن پیام"""
-    rows = ([[KeyboardButton(text=PANEL_BTN), KeyboardButton(text=ADD_BTN)]]
+    rows = ([[KeyboardButton(text=PANEL_BTN, style=P), KeyboardButton(text=ADD_BTN, style=G)]]
             if is_staff else [[KeyboardButton(text=MYBD_BTN), KeyboardButton(text=COINS_BTN)],
                               [KeyboardButton(text=RULES_BTN), KeyboardButton(text=HELP_BTN)]])
     return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True, is_persistent=True,
@@ -123,20 +135,18 @@ def main_keyboard(is_staff: bool) -> ReplyKeyboardMarkup:
 async def root_view(s, bot: Bot, user_id: int, settings: Settings):
     chats = await staff_chats(s, user_id, settings.admin_ids)
     me = await bot.me()
-    rows = [[btn(f"🎛 {c.title or c.id}"[:60], a="home", c=c.id)] for c in chats]
+    rows = [[btn(f"🏫 {c.title or c.id}"[:60], P, a="home", c=c.id)] for c in chats]
     rows.append([add_group_button(me.username)])
     if chats:
-        text = (f"🎛 ❖ <b>مرکز مدیریت کلاس</b> ❖\n{LINE}\n"
-                "سلام مدیر عزیز 👋✨\n"
-                "گروهی را که می‌خواهید مدیریت کنید از فهرست زیر انتخاب کنید:\n"
-                f"{THIN}\n💡 هر گروه پنل و تنظیمات مخصوص خودش را دارد.")
+        text = (f"{head('🎛', 'مرکز مدیریت کلاس')}\n"
+                "گروهی را که می‌خواهید مدیریت کنید انتخاب کنید 👇\n\n"
+                + card("هر گروه پنل و تنظیمات مخصوص خودش را دارد."))
     else:
-        text = (f"📭 ❖ <b>هنوز گروهی ثبت نشده</b> ❖\n{LINE}\n"
-                "برای شروع، این سه قدم را انجام بدهید:\n\n"
-                "۱️⃣ ربات را با دکمهٔ زیر به گروه اضافه کنید ➕\n"
-                "۲️⃣ ربات را «ادمین» کنید 🛡\n"
-                "۳️⃣ یک پیام در گروه بفرستید تا گروه اینجا ظاهر شود ✅\n"
-                f"{LINE}\n🚀 بعد از آن، همهٔ ابزارهای مدیریتی در دسترس شماست.")
+        text = (f"{head('📭', 'هنوز گروهی ثبت نشده')}\n"
+                "برای شروع، این سه قدم را انجام دهید:\n\n"
+                + card("۱. ربات را با دکمهٔ زیر به گروه اضافه کنید",
+                       "۲. ربات را «ادمین» کنید",
+                       "۳. یک پیام در گروه بفرستید تا گروه اینجا ظاهر شود"))
     return text, kb(*rows)
 
 
@@ -146,21 +156,19 @@ async def home_view(s, chat: Chat):
     open_asg = await count(s, Assignment, Assignment.chat_id == cid, Assignment.due_at > now)
     cds = await count(s, Countdown, Countdown.chat_id == cid, Countdown.done.is_(False), Countdown.due_at > now)
     banned = await count(s, Member, Member.chat_id == cid, Member.banned.is_(True))
-    text = (f"🎛 ❖ <b>مرکز مدیریت کلاس</b> ❖\n{LINE}\n"
-            f"💬 گروه: <b>{esc(chat.title)}</b>\n{THIN}\n"
-            f"▸ 👥 اعضای ثبت‌شده: <b>{members}</b>\n"
-            f"▸ 📝 تکالیف باز: <b>{open_asg}</b>\n"
-            f"▸ ⏳ شمارش معکوس فعال: <b>{cds}</b>\n"
-            f"▸ 🚫 بن‌شده‌ها: <b>{banned}</b>\n"
-            + (f"▸ 😴 ربات خوابیده تا: <b>{jfmt(chat.sleep_until)}</b>\n" if is_sleeping(chat) else "")
-            + f"{LINE}\n✨ یکی از بخش‌های زیر را انتخاب کنید 👇")
-    sleep_btn = (btn("☀️ بیدار کردن ربات", a="wake", c=cid) if is_sleeping(chat)
-                 else btn("😴 ربات بره لالا", a="zzz", c=cid))
+    lines = [f"👥 اعضا: <b>{members}</b>",
+             f"📝 تکالیف باز: <b>{open_asg}</b>",
+             f"⏳ شمارش معکوس فعال: <b>{cds}</b>",
+             f"🚫 بن‌شده‌ها: <b>{banned}</b>"]
+    if is_sleeping(chat):
+        lines.append(f"😴 ربات خوابیده تا: <b>{jfmt(chat.sleep_until)}</b>")
+    text = (f"{head('🎛', 'مرکز مدیریت کلاس')}\n💬 {esc(chat.title)}\n\n"
+            f"{card(*lines)}\n\nیک بخش را انتخاب کنید 👇")
+    sleep_btn = (btn("☀️ بیدار کردن ربات", G, a="wake", c=cid) if is_sleeping(chat)
+                 else btn("😴 خواباندن ربات", a="zzz", c=cid))
     return text, kb(
-        [btn("📝 تکالیف کلاس و ارسال اطلاعیه", a="grp", c=cid, v="class")],
-        [btn("👥 مدیریت اعضا، آمار و گزارش", a="grp", c=cid, v="mem")],
-        [btn("🪙 مدیریت سکه اعضا", a="coins", c=cid)],
-        [btn("🛡 تنظیمات گروه و فهرست گروه‌ها", a="grp", c=cid, v="set")],
+        [btn("📝 تکالیف و اطلاعیه", P, a="grp", c=cid, v="class"), btn("👥 اعضا و گزارش", P, a="grp", c=cid, v="mem")],
+        [btn("🪙 سکه‌ها", P, a="coins", c=cid), btn("⚙️ تنظیمات", P, a="grp", c=cid, v="set")],
         [sleep_btn],
     )
 
@@ -169,20 +177,19 @@ def group_view(chat: Chat, key: str):
     """زیرمنوی دسته‌بندی‌شدهٔ پنل."""
     cid = chat.id
     if key == "class":
-        title, rows = "📝 <b>تکالیف کلاس و اطلاعیه‌ها</b>", [
-            [btn("📝 تکالیف کلاس", a="asg", c=cid), btn("📢 ارسال اطلاعیه", a="ann", c=cid)],
-            [btn("⏳ شمارش معکوس", a="cd", c=cid), btn("🎂 تولد بچه‌ها", a="bds", c=cid)],
-            [btn("📅 برنامه هفتگی کلاس", a="sch", c=cid)]]
+        title, rows = head("📝", "تکالیف و اطلاعیه"), [
+            [btn("📝 تکالیف", P, a="asg", c=cid), btn("📢 اطلاعیه", P, a="ann", c=cid)],
+            [btn("⏳ شمارش معکوس", P, a="cd", c=cid), btn("🎂 تولدها", P, a="bds", c=cid)],
+            [btn("📅 برنامهٔ هفتگی", P, a="sch", c=cid)]]
     elif key == "set":
-        title, rows = "🛡 <b>تنظیمات گروه و فهرست گروه‌ها</b>", [
-            [btn("🛡 تنظیمات گروه", a="set", c=cid)], [btn("🏠 فهرست گروه‌ها", a="chats")]]
+        title, rows = head("⚙️", "تنظیمات"), [
+            [btn("🛡 تنظیمات گروه", P, a="set", c=cid), btn("📂 گروه‌های من", a="chats")]]
     else:
-        title, rows = "👥 <b>مدیریت اعضا، آمار و گزارش</b>", [
-            [btn("👥 مدیریت اعضا", a="members", c=cid), btn("📊 آمار و گزارش", a="stats", c=cid)],
+        title, rows = head("👥", "اعضا و گزارش"), [
+            [btn("👥 اعضا", P, a="members", c=cid), btn("📊 آمار", P, a="stats", c=cid)],
             [btn("🚫 بن‌شده‌ها", a="bans", c=cid)]]
-    rows.append([btn("🔙 بازگشت به منو", a="home", c=cid)])
-    return (f"❖ {title} ❖\n{LINE}\n💬 گروه: <b>{esc(chat.title)}</b>\n{THIN}\n"
-            "✨ یکی از ابزارهای زیر را انتخاب کنید 👇"), kb(*rows)
+    rows.append([btn("🏠 منوی اصلی", a="home", c=cid)])
+    return f"{title}\n💬 {esc(chat.title)}\n\nیکی از ابزارهای زیر را انتخاب کنید 👇", kb(*rows)
 
 
 async def stats_view(s, chat: Chat):
@@ -198,14 +205,17 @@ async def stats_view(s, chat: Chat):
     top = (await s.scalars(select(Member).where(Member.chat_id == cid)
                            .order_by(Member.messages.desc()).limit(5))).all()
     medals = ["🥇", "🥈", "🥉", "4️⃣", "5️⃣"]
-    lines = "\n".join(f"{medals[i]} {esc(m.full_name)} — <b>{m.messages}</b> پیام" for i, m in enumerate(top)) or "—"
-    text = (f"📊 ❖ <b>آمار و گزارش کلی</b> ❖\n{LINE}\n"
-            f"👥 <b>اعضا</b>\n▸ ثبت‌شده: <b>{total}</b>\n▸ مدیران و دستیارها: <b>{staff}</b>\n"
-            f"▸ تولد ثبت‌شده: <b>{bday}</b> از {total}\n▸ دارای اخطار: <b>{warned}</b>\n{THIN}\n"
-            f"💬 <b>فعالیت</b>\n▸ مجموع پیام‌ها: <b>{msgs}</b>\n{THIN}\n"
-            f"🗓 <b>۷ روز اخیر</b>\n▸ اقدام‌های مدیریتی: <b>{acts}</b>\n▸ اخطارهای صادرشده: <b>{warns7}</b>\n{LINE}\n"
-            f"🏆 <b>فعال‌ترین اعضا</b>\n{lines}")
-    return text, kb([btn("🔄 بازآوری آمار", a="stats", c=cid)], [btn("🔙 بازگشت به منو", a="home", c=cid)])
+    lines = [f"{medals[i]} {esc(m.full_name)} — <b>{m.messages}</b> پیام" for i, m in enumerate(top)] or ["—"]
+    text = (f"{head('📊', 'آمار و گزارش')}\n💬 {esc(chat.title)}\n\n"
+            f"<b>اعضا</b>\n"
+            + card(f"👥 ثبت‌شده: <b>{total}</b>", f"🎓 مدیران و دستیارها: <b>{staff}</b>",
+                   f"🎂 تولد ثبت‌شده: <b>{bday}</b> از {total}", f"⚠️ دارای اخطار: <b>{warned}</b>")
+            + f"\n<b>فعالیت</b>\n"
+            + card(f"💬 مجموع پیام‌ها: <b>{msgs}</b>")
+            + f"\n<b>۷ روز اخیر</b>\n"
+            + card(f"🛠 اقدام‌های مدیریتی: <b>{acts}</b>", f"📨 اخطارهای صادرشده: <b>{warns7}</b>")
+            + f"\n<b>🏆 فعال‌ترین اعضا</b>\n" + card(*lines))
+    return text, kb([btn("🔄 بروزرسانی", P, a="stats", c=cid)], [btn("🏠 منوی اصلی", a="home", c=cid)])
 
 
 # ---------- اعضا ----------
@@ -216,36 +226,41 @@ async def members_view(s, chat: Chat, page: int):
     rows_db = (await s.scalars(select(Member).where(Member.chat_id == chat.id)
                                .order_by(Member.messages.desc(), Member.id)
                                .offset(page * PAGE).limit(PAGE))).all()
-    rows = [[btn(f"{ROLE_ICON.get(m.role, '👤')} {(m.full_name or str(m.user_id))[:22]} · 💬{m.messages} · ⚠️{m.warns}",
+    rows = [[btn(f"{ROLE_ICON.get(m.role, '👤')} {(m.full_name or str(m.user_id))[:22]}  ·  💬 {m.messages}"
+                 + (f"  ⚠️ {m.warns}" if m.warns else ""),
                  a="mem", c=chat.id, u=m.user_id, p=page)] for m in rows_db]
     rows += [pager("members", chat.id, page, pages),
-             [btn("🔍 جستجو با آیدی یا یوزرنیم", a="find", c=chat.id)], [btn("🔙 بازگشت به منو", a="home", c=chat.id)]]
-    text = (f"👥 ❖ <b>مدیریت اعضا</b> ❖\n{LINE}\n"
-            f"▸ تعداد اعضای ثبت‌شده: <b>{total}</b>\n▸ مرتب‌شده بر اساس میزان فعالیت\n{THIN}\n"
-            "👆 روی هر عضو بزنید تا کارت او و ابزارهای مدیریتی باز شود.")
+             [btn("🔍 جستجوی عضو", P, a="find", c=chat.id)], [btn("🏠 منوی اصلی", a="home", c=chat.id)]]
+    text = (f"{head('👥', 'اعضا')}\n💬 {esc(chat.title)}\n\n"
+            + card(f"ثبت‌شده: <b>{total}</b> نفر", "مرتب‌شده بر اساس فعالیت")
+            + "\n👆 روی هر عضو بزنید تا کارت و ابزارهای مدیریتی‌اش باز شود.")
     return text, kb(*rows)
 
 
 def member_view(chat: Chat, t: Member, viewer_admin: bool, page: int, bd_text: str = "ثبت نشده"):
     uname = f"@{t.username}" if t.username else "—"
-    text = (f"{ROLE_ICON.get(t.role, '👤')} ❖ <b>{esc(t.full_name)}</b> ❖{'   🚫 بن‌شده' if t.banned else ''}\n{LINE}\n"
-            f"🪪 <b>مشخصات</b>\n▸ شناسه: <code>{t.user_id}</code>\n▸ یوزرنیم: {esc(uname)}\n"
-            f"▸ نقش: {ROLE_NAME.get(t.role, t.role)}\n▸ لقب: <b>{esc(t.title) if t.title else 'ندارد'}</b>\n{THIN}\n"
-            f"📈 <b>وضعیت</b>\n▸ اخطار: {bar(t.warns, chat.max_warns, chat.max_warns)} ({t.warns}/{chat.max_warns})\n"
-            f"▸ سابقهٔ سکوت خودکار: <b>{t.strikes}</b>\n▸ تعداد پیام‌ها: <b>{t.messages}</b>\n{THIN}\n"
-            f"🗓 <b>زمان‌ها</b>\n▸ تولد: {bd_text}\n▸ اولین حضور: {jfmt(t.joined_at)}\n"
-            f"▸ آخرین فعالیت: {jfmt(t.last_seen)}\n{LINE}\n"
-            "🛠 اقدام مورد نظر را انتخاب کنید 👇")
+    text = (f"<b>{ROLE_ICON.get(t.role, '👤')} {esc(t.full_name)}</b>{'   🚫 بن‌شده' if t.banned else ''}\n\n"
+            + card(f"🪪 شناسه: <code>{t.user_id}</code>", f"🔗 یوزرنیم: {esc(uname)}",
+                   f"🎭 نقش: {ROLE_NAME.get(t.role, t.role)}",
+                   f"🏷 لقب: <b>{esc(t.title) if t.title else 'ندارد'}</b>")
+            + "\n"
+            + card(f"⚠️ اخطار: {bar(t.warns, chat.max_warns, chat.max_warns)} ({t.warns}/{chat.max_warns})",
+                   f"🔇 سابقهٔ سکوت خودکار: <b>{t.strikes}</b>", f"💬 پیام‌ها: <b>{t.messages}</b>")
+            + "\n"
+            + card(f"🎂 تولد: {bd_text}", f"🕓 اولین حضور: {jfmt(t.joined_at)}",
+                   f"👁 آخرین فعالیت: {jfmt(t.last_seen)}")
+            + "\n🛠 اقدام مورد نظر را انتخاب کنید 👇")
     k = dict(c=chat.id, u=t.user_id, p=page)
     rows = [
-        [btn("⚠️ صدور اخطار", a="warn", **k), btn("🧹 پاک‌کردن اخطارها", a="clrw", **k)],
+        [btn("⚠️ اخطار", P, a="warn", **k), btn("🧹 پاک‌کردن اخطارها", a="clrw", **k)],
         [btn("🔇 سکوت ۱ ساعته", a="mute", v="60", **k), btn("🔇 سکوت ۱ روزه", a="mute", v="1440", **k)],
-        [btn("🔊 رفع سکوت", a="unmute", **k)],
-        [btn("🚫 بن از گروه", a="ban", **k), btn("♻️ رفع بن", a="unban", **k)],
-        [btn("🎂 ثبت/ویرایش تولد", a="bd_m", **k), btn("🏷 انتخاب لقب", a="ttl", **k)],
+        [btn("🔊 رفع سکوت", G, a="unmute", **k)],
+        [btn("🚫 بن", R, a="ban", **k), btn("♻️ رفع بن", G, a="unban", **k)],
+        [btn("🎂 تولد", a="bd_m", **k), btn("🏷 لقب", a="ttl", **k)],
     ]
     if viewer_admin:
-        rows.append([btn(f"{ROLE_ICON[r]} {ROLE_NAME[r]}", a="role", v=r, **k) for r in ROLE_NAME])
+        rows.append([btn(f"{ROLE_ICON[r]} {ROLE_NAME[r]}" + (" ✓" if t.role == r else ""),
+                         P if t.role == r else None, a="role", v=r, **k) for r in ROLE_NAME])
     rows.append([btn("🔙 فهرست اعضا", a="members", c=chat.id, p=page)])
     return text, kb(*rows)
 
@@ -262,14 +277,15 @@ async def bans_view(s, chat: Chat, page: int):
     page = max(0, min(page, pages - 1))
     rows_db = (await s.scalars(select(Member).where(Member.chat_id == chat.id, Member.banned.is_(True))
                                .order_by(Member.id.desc()).offset(page * PAGE).limit(PAGE))).all()
-    rows = [[btn(f"♻️ رفع بن · {(m.full_name or str(m.user_id))[:26]}", a="ub", c=chat.id, u=m.user_id, p=page)]
+    rows = [[btn(f"♻️ رفع بن  ·  {(m.full_name or str(m.user_id))[:26]}", G, a="ub", c=chat.id, u=m.user_id, p=page)]
             for m in rows_db]
     rows += [pager("bans", chat.id, page, pages),
-             [btn("🔍 رفع بن با آیدی عددی", a="ub_id", c=chat.id)], [btn("🔙 بازگشت به منو", a="home", c=chat.id)]]
-    text = (f"🚫 ❖ <b>بن‌شده‌ها</b> ❖\n{LINE}\n▸ تعداد: <b>{total}</b>\n{THIN}\n"
-            "♻️ با زدن روی هر نفر، بن او برداشته می‌شود و می‌تواند دوباره به گروه بپیوندد.")
+             [btn("🔍 رفع بن با آیدی", P, a="ub_id", c=chat.id)], [btn("🏠 منوی اصلی", a="home", c=chat.id)]]
+    text = (f"{head('🚫', 'بن‌شده‌ها')}\n💬 {esc(chat.title)}\n\n"
+            + card(f"تعداد: <b>{total}</b>")
+            + "\nبا زدن روی هر نفر، بن او برداشته می‌شود و می‌تواند دوباره به گروه بپیوندد.")
     if not rows_db:
-        text += "\n\n✅ فعلاً کسی از طریق ربات بن نشده است 🌿"
+        text += "\n\n✅ فعلاً کسی از طریق ربات بن نشده است."
     return text, kb(*rows)
 
 
@@ -277,21 +293,21 @@ async def bans_view(s, chat: Chat, page: int):
 async def assignments_view(s, chat: Chat):
     rows_db = (await s.scalars(select(Assignment).where(Assignment.chat_id == chat.id, Assignment.due_at > utcnow())
                                .order_by(Assignment.due_at).limit(20))).all()
-    rows = [[btn(f"📌 {a.title[:26]} · ⏳ {fmt_left(a.due_at - utcnow())}", a="asgv", c=chat.id, u=a.id)] for a in rows_db]
-    rows += [[btn("➕ ثبت تکلیف جدید", a="asg_new", c=chat.id)], [btn("🔙 بازگشت به منو", a="home", c=chat.id)]]
-    text = (f"📝 ❖ <b>تکالیف کلاس</b> ❖\n{LINE}\n"
-            "🔔 یادآوری خودکار ۲۴ ساعت و ۱ ساعت مانده به مهلت، در گروه ارسال می‌شود.")
-    text += (f"\n{THIN}\n🎉 تکلیف بازی وجود ندارد؛ همه‌چیز مرتب است!" if not rows_db
-             else f"\n{THIN}\n📌 تکالیف باز: <b>{len(rows_db)}</b> — برای دیدن جزئیات روی هرکدام بزنید 👇")
+    rows = [[btn(f"📌 {a.title[:26]}  ·  ⏳ {fmt_left(a.due_at - utcnow())}", a="asgv", c=chat.id, u=a.id)] for a in rows_db]
+    rows += [[btn("➕ تکلیف جدید", G, a="asg_new", c=chat.id)], [btn("🏠 منوی اصلی", a="home", c=chat.id)]]
+    text = (f"{head('📝', 'تکالیف کلاس')}\n💬 {esc(chat.title)}\n\n"
+            + card("🔔 یادآوری خودکار ۲۴ ساعت و ۱ ساعت مانده به مهلت، در گروه ارسال می‌شود."))
+    text += ("\n🎉 تکلیف بازی وجود ندارد؛ همه‌چیز مرتب است!" if not rows_db
+             else f"\n📌 تکالیف باز: <b>{len(rows_db)}</b> — برای دیدن جزئیات روی هرکدام بزنید 👇")
     return text, kb(*rows)
 
 
 def assignment_view(a: Assignment):
-    text = (f"📝 ❖ <b>{esc(a.title)}</b> ❖\n{LINE}\n▸ 🗓 مهلت تحویل: {jfmt(a.due_at)}\n"
-            f"▸ ⏳ زمان باقی‌مانده: <b>{fmt_left(a.due_at - utcnow())}</b>\n{LINE}\n"
-            "💡 پیام گروه فقط «زمان باقی‌مانده» را نشان می‌دهد.")
+    text = (f"{head('📝', esc(a.title))}\n\n"
+            + card(f"🗓 مهلت تحویل: {jfmt(a.due_at)}", f"⏳ زمان باقی‌مانده: <b>{fmt_left(a.due_at - utcnow())}</b>")
+            + "\n💡 پیام گروه فقط «زمان باقی‌مانده» را نشان می‌دهد.")
     return text, kb(
-        [btn("📤 ارسال به گروه", a="asg_send", c=a.chat_id, u=a.id), btn("🗑 حذف تکلیف", a="asg_del", c=a.chat_id, u=a.id)],
+        [btn("📤 ارسال به گروه", G, a="asg_send", c=a.chat_id, u=a.id), btn("🗑 حذف", R, a="asg_del", c=a.chat_id, u=a.id)],
         [btn("🔙 فهرست تکالیف", a="asg", c=a.chat_id)])
 
 
@@ -300,23 +316,23 @@ async def countdowns_view(s, chat: Chat):
     rows_db = (await s.scalars(select(Countdown).where(
         Countdown.chat_id == chat.id, Countdown.done.is_(False), Countdown.due_at > utcnow())
         .order_by(Countdown.due_at).limit(20))).all()
-    rows = [[btn(f"⏳ {c.title[:26]} · {fmt_left(c.due_at - utcnow())}", a="cdv", c=chat.id, u=c.id)] for c in rows_db]
-    rows += [[btn("➕ شمارش معکوس جدید", a="cd_new", c=chat.id)], [btn("🔙 بازگشت به منو", a="home", c=chat.id)]]
-    text = (f"⏳ ❖ <b>شمارش معکوس رویدادها</b> ❖\n{LINE}\n"
-            "مثل امتحان، ددلاین پروژه یا جلسهٔ مهم ✨\n"
-            "پیام داخل گروه خودکار به‌روز می‌شود و در پایان، سنجاق آن برداشته می‌شود.")
-    text += (f"\n{THIN}\n📭 هنوز موردی ثبت نشده است." if not rows_db
-             else f"\n{THIN}\n🔥 رویدادهای فعال: <b>{len(rows_db)}</b> 👇")
+    rows = [[btn(f"⏳ {c.title[:26]}  ·  {fmt_left(c.due_at - utcnow())}", a="cdv", c=chat.id, u=c.id)] for c in rows_db]
+    rows += [[btn("➕ شمارش معکوس جدید", G, a="cd_new", c=chat.id)], [btn("🏠 منوی اصلی", a="home", c=chat.id)]]
+    text = (f"{head('⏳', 'شمارش معکوس')}\n💬 {esc(chat.title)}\n\n"
+            + card("برای امتحان، ددلاین پروژه یا جلسهٔ مهم.",
+                   "پیام داخل گروه خودکار به‌روز می‌شود و در پایان، سنجاق آن برداشته می‌شود."))
+    text += ("\n📭 هنوز موردی ثبت نشده است." if not rows_db
+             else f"\n🔥 رویدادهای فعال: <b>{len(rows_db)}</b> 👇")
     return text, kb(*rows)
 
 
 def countdown_view(cd: Countdown):
     body, _ = countdown_text(cd)
     posted = "✅ در گروه ارسال شده و خودکار به‌روز می‌شود." if cd.message_id else "⚪️ هنوز در گروه ارسال نشده است."
-    return f"{body}\n{LINE}\n📡 {posted}", kb(
-        [btn("📤 ارسال در گروه", a="cd_post", c=cd.chat_id, u=cd.id, v="0"),
-         btn("📌 ارسال و سنجاق", a="cd_post", c=cd.chat_id, u=cd.id, v="1")],
-        [btn("🗑 حذف رویداد", a="cd_del", c=cd.chat_id, u=cd.id)],
+    return f"{body}\n\n{card('📡 ' + posted)}", kb(
+        [btn("📤 ارسال در گروه", G, a="cd_post", c=cd.chat_id, u=cd.id, v="0"),
+         btn("📌 ارسال و سنجاق", P, a="cd_post", c=cd.chat_id, u=cd.id, v="1")],
+        [btn("🗑 حذف رویداد", R, a="cd_del", c=cd.chat_id, u=cd.id)],
         [btn("🔙 فهرست رویدادها", a="cd", c=cd.chat_id)])
 
 
@@ -332,14 +348,14 @@ async def birthdays_view(s, chat: Chat):
         if d is not None:
             items.append((d, b, m))
     items.sort(key=lambda x: x[0])
-    lines = "\n".join(
-        f"{'🎉 امروز' if d == 0 else f'🎈 {d} روز دیگر'} — {esc(m.full_name)} ({fmt_bd(None, b.month, b.day)})"
-        for d, b, m in items[:10]) or "—"
-    text = (f"🎂 ❖ <b>تولد بچه‌ها</b> ❖\n{LINE}\n▸ ✅ تولد ثبت‌شده: <b>{len(rows)}</b> از {total} عضو\n{THIN}\n"
-            f"🗓 <b>نزدیک‌ترین تولدها</b>\n{lines}\n{LINE}\n"
-            "🎁 تبریک خودکار هر روز از ساعت ۸ صبح (وقت تهران) ارسال و همان روز سنجاق می‌شود.")
-    return text, kb([btn("✏️ تغییر تولد اعضا", a="bdl", c=chat.id)],
-                    [btn("📣 دعوت اعضا به ثبت تولد", a="bd_inv", c=chat.id)], [btn("🔙 بازگشت به منو", a="home", c=chat.id)])
+    lines = [f"{'🎉 امروز' if d == 0 else f'🎈 {d} روز دیگر'} — {esc(m.full_name)} ({fmt_bd(None, b.month, b.day)})"
+             for d, b, m in items[:10]] or ["—"]
+    text = (f"{head('🎂', 'تولدها')}\n💬 {esc(chat.title)}\n\n"
+            + card(f"✅ تولد ثبت‌شده: <b>{len(rows)}</b> از {total} عضو")
+            + "\n<b>نزدیک‌ترین تولدها</b>\n" + card(*lines)
+            + "\n🎁 تبریک خودکار هر روز ساعت ۸ صبح (وقت تهران) ارسال و همان روز سنجاق می‌شود.")
+    return text, kb([btn("✏️ تغییر تولد اعضا", P, a="bdl", c=chat.id), btn("📣 دعوت به ثبت تولد", a="bd_inv", c=chat.id)],
+                    [btn("🏠 منوی اصلی", a="home", c=chat.id)])
 
 
 async def bd_list_view(s, chat: Chat, page: int):
@@ -349,32 +365,35 @@ async def bd_list_view(s, chat: Chat, page: int):
     rows_db = (await s.execute(select(Member, Birthday).outerjoin(Birthday, Birthday.user_id == Member.user_id)
                                .where(Member.chat_id == chat.id).order_by(Member.full_name, Member.id)
                                .offset(page * PAGE).limit(PAGE))).all()
-    rows = [[btn(f"{(m.full_name or str(m.user_id))[:20]} · 🎂 {fmt_bd(b.year, b.month, b.day) if b else '—'}",
+    rows = [[btn(f"{(m.full_name or str(m.user_id))[:20]}  ·  🎂 {fmt_bd(b.year, b.month, b.day) if b else '—'}",
                  a="bd_m", c=chat.id, u=m.user_id, p=page, v="l")] for m, b in rows_db]
-    rows += [pager("bdl", chat.id, page, pages), [btn("🔙 بازگشت به تولدها", a="bds", c=chat.id)]]
-    return (f"✏️ ❖ <b>تغییر تاریخ تولد اعضا</b> ❖\n{LINE}\n"
+    rows += [pager("bdl", chat.id, page, pages), [btn("🔙 بازگشت", a="bds", c=chat.id)]]
+    return (f"{head('✏️', 'تغییر تولد اعضا')}\n\n"
             "👆 روی هر نفر بزنید تا تاریخ تولدش را ثبت، تغییر یا حذف کنید."), kb(*rows)
 
 
 # ---------- تنظیمات و گزارش ----------
 def settings_view(chat: Chat):
-    on = lambda b: "✅" if b else "❌"
+    def sw(b, label, **kw):  # کلید روشن/خاموش: روشن = سبز
+        return btn(f"{'✅' if b else '⬜️'} {label}", G if b else None, **kw)
     c = chat.id
-    text = (f"🛡 ❖ <b>تنظیمات گروه</b> ❖\n{LINE}\n"
-            f"⚡️ <b>ضد اسپم</b>\n▸ بیش از <b>{FLOOD_LIMIT}</b> پیام در <b>{FLOOD_WINDOW}</b> ثانیه = اخطار\n{THIN}\n"
-            f"⚖️ <b>پلکان تنبیه</b>\n▸ سقف اخطار تا سکوت: <b>{chat.max_warns}</b>\n"
-            f"▸ مدت سکوت خودکار: <b>{fmt_minutes(chat.mute_minutes)}</b>\n"
-            f"▸ تکرار بعد از سکوت: بن (رفع بن فقط با شما)\n{LINE}\n"
-            "👑 فقط «استاد» می‌تواند تنظیمات را تغییر دهد.")
+    text = (f"{head('🛡', 'تنظیمات گروه')}\n💬 {esc(chat.title)}\n\n"
+            "<b>ضد اسپم</b>\n"
+            + card(f"بیش از <b>{FLOOD_LIMIT}</b> پیام در <b>{FLOOD_WINDOW}</b> ثانیه = اخطار")
+            + "\n<b>پلکان تنبیه</b>\n"
+            + card(f"سقف اخطار تا سکوت: <b>{chat.max_warns}</b>",
+                   f"مدت سکوت خودکار: <b>{fmt_minutes(chat.mute_minutes)}</b>",
+                   "تکرار بعد از سکوت: بن (رفع بن فقط با شما)")
+            + "\n👑 فقط «استاد» می‌تواند تنظیمات را تغییر دهد.")
     return text, kb(
-        [btn(f"{on(chat.captcha)} کپچای عضو جدید", a="setv", c=c, v="captcha")],
-        [btn(f"{on(chat.block_links)} حذف لینک‌ها", a="setv", c=c, v="links")],
-        [btn(f"{on(chat.block_forwards)} حذف فوروارد", a="setv", c=c, v="fwd")],
-        [btn("➖", a="setv", c=c, v="warns-"), btn(f"سقف اخطار: {chat.max_warns}", a="noop"),
+        [sw(chat.captcha, "کپچای عضو جدید", a="setv", c=c, v="captcha")],
+        [sw(chat.block_links, "حذف لینک‌ها", a="setv", c=c, v="links"),
+         sw(chat.block_forwards, "حذف فوروارد", a="setv", c=c, v="fwd")],
+        [btn("➖", a="setv", c=c, v="warns-"), btn(f"سقف اخطار: {chat.max_warns}", P, a="noop"),
          btn("➕", a="setv", c=c, v="warns+")],
         [btn(f"⏱ مدت سکوت خودکار: {fmt_minutes(chat.mute_minutes)}", a="setv", c=c, v="mute")],
-        [btn("📜 ویرایش قوانین", a="rules", c=c)],
-        [btn("🔙 بازگشت به منو", a="home", c=c)])
+        [btn("📜 ویرایش قوانین", P, a="rules", c=c)],
+        [btn("🏠 منوی اصلی", a="home", c=c)])
 
 
 # ---------- مدیریت سکهٔ اعضا ----------
@@ -383,29 +402,29 @@ async def coins_view(s, chat: Chat, page: int):
     pages = max(1, -(-total // PAGE))
     page = max(0, min(page, pages - 1))
     rows_db = await top_members(s, chat.id, PAGE, offset=page * PAGE)
-    rows = [[btn(f"{ROLE_ICON.get(m.role, '👤')} {(m.full_name or str(m.user_id))[:22]} · 🪙{c}",
+    rows = [[btn(f"{ROLE_ICON.get(m.role, '👤')} {(m.full_name or str(m.user_id))[:22]}  ·  🪙 {c}",
                  a="coin_m", c=chat.id, u=m.user_id, p=page)] for m, c in rows_db]
     rows += [pager("coins", chat.id, page, pages),
-             [btn(f"🔄 ریست سکهٔ همه به {START_COINS}", a="coin_all", c=chat.id)],
-             [btn("🔙 بازگشت به منو", a="home", c=chat.id)]]
-    text = (f"🪙 ❖ <b>مدیریت سکهٔ اعضا</b> ❖\n{LINE}\n"
-            f"▸ تعداد اعضای ثبت‌شده: <b>{total}</b>\n▸ مرتب‌شده بر اساس بیشترین سکه\n{THIN}\n"
-            "👆 روی هر عضو بزنید تا سکه‌اش را تغییر دهید.")
+             [btn(f"🔄 ریست سکهٔ همه به {START_COINS}", R, a="coin_all", c=chat.id)],
+             [btn("🏠 منوی اصلی", a="home", c=chat.id)]]
+    text = (f"{head('🪙', 'مدیریت سکه')}\n💬 {esc(chat.title)}\n\n"
+            + card(f"ثبت‌شده: <b>{total}</b> نفر", "مرتب‌شده بر اساس بیشترین سکه")
+            + "\n👆 روی هر عضو بزنید تا سکه‌اش را تغییر دهید.")
     return text, kb(*rows)
 
 
 async def coin_member_view(s, chat: Chat, t: Member, page: int):
     w = await get_wallet(s, chat.id, t.user_id)
     c, u, p = chat.id, t.user_id, page
-    text = (f"🪙 ❖ <b>سکهٔ {esc(t.full_name or t.user_id)}</b> ❖\n{LINE}\n"
-            f"▸ 💰 موجودی: <b>{w.coins}</b>\n{THIN}\n✨ یک گزینه را انتخاب کنید 👇")
+    text = (f"{head('🪙', 'سکهٔ ' + esc(t.full_name or t.user_id))}\n\n"
+            + card(f"💰 موجودی: <b>{w.coins}</b>") + "\nیک گزینه را انتخاب کنید 👇")
     return text, kb(
-        [btn("➖۱۰", a="coin_add", c=c, u=u, p=p, v="-10"), btn("➖۵", a="coin_add", c=c, u=u, p=p, v="-5"),
-         btn("➖۱", a="coin_add", c=c, u=u, p=p, v="-1")],
-        [btn("➕۱", a="coin_add", c=c, u=u, p=p, v="1"), btn("➕۵", a="coin_add", c=c, u=u, p=p, v="5"),
-         btn("➕۱۰", a="coin_add", c=c, u=u, p=p, v="10")],
+        [btn("−۱۰", R, a="coin_add", c=c, u=u, p=p, v="-10"), btn("−۵", R, a="coin_add", c=c, u=u, p=p, v="-5"),
+         btn("−۱", R, a="coin_add", c=c, u=u, p=p, v="-1")],
+        [btn("+۱", G, a="coin_add", c=c, u=u, p=p, v="1"), btn("+۵", G, a="coin_add", c=c, u=u, p=p, v="5"),
+         btn("+۱۰", G, a="coin_add", c=c, u=u, p=p, v="10")],
         [btn(f"🔄 برگرداندن به {START_COINS} سکه", a="coin_set", c=c, u=u, p=p, v=str(START_COINS))],
-        [btn("🔙 بازگشت به فهرست", a="coins", c=c, p=p)])
+        [btn("🔙 بازگشت", a="coins", c=c, p=p)])
 
 
 # ---------- شروع و لغو ----------
@@ -425,10 +444,10 @@ async def bd_status(bot: Bot, session, user_id: int, cid=None):
         text = (f"🎂 <b>تولد شما ثبت شده است</b>\n{LINE}\n"
                 f"تاریخ تولد شما به تاریخ <b>{fmt_bd(b.year, b.month, b.day)}</b> ثبت شده است.\n"
                 "در صورت نیاز، دکمهٔ ویرایش پایین را بزنید 👇")
-        rows = [[btn("✏️ ویرایش تاریخ تولد", a="bd_edit")]]
+        rows = [[btn("✏️ ویرایش تاریخ تولد", P, a="bd_edit")]]
     else:
         text = f"🎂 <b>ثبت تاریخ تولد</b>\n{LINE}\nهنوز تاریخ تولدت را ثبت نکرده‌ای. دکمهٔ زیر را بزن 👇"
-        rows = [[btn("🎂 ثبت تاریخ تولد", a="bd_edit")]]
+        rows = [[btn("🎂 ثبت تاریخ تولد", G, a="bd_edit")]]
     if cid:
         link = await group_link(bot, session, cid)
         if link:
@@ -550,7 +569,7 @@ async def btn_coins(m: Message, session, state: FSMContext):
         return await m.answer("🪙 هنوز در هیچ گروهی ثبت نشده‌ای؛ بعد از اولین پیامت در گروه، سکه‌هایت اینجا نمایش داده می‌شود.")
     rows = {w.chat_id: w.coins for w in (await session.scalars(select(Wallet).where(
         Wallet.user_id == m.from_user.id, Wallet.chat_id.in_([c.id for c in chats])))).all()}
-    lines = "\n".join(f"▸ {esc(c.title or c.id)} — <b>{rows.get(c.id, START_COINS)}</b> سکه" for c in chats)
+    lines = "\n".join(f"• {esc(c.title or c.id)} — <b>{rows.get(c.id, START_COINS)}</b> سکه" for c in chats)
     await m.answer(f"🪙 <b>سکه‌های من</b>\n{LINE}\n{lines}\n{LINE}\n"
                    f"🎮 ورود به هر بازی دوز {ENTRY_FEE} سکه است و برنده {PRIZE} سکه می‌گیرد.")
 
@@ -664,7 +683,7 @@ async def coin_change(cb: CallbackQuery, callback_data: Menu, session):
 async def coin_all_ask(cb: CallbackQuery, callback_data: Menu):
     c = callback_data.c
     await show(cb, f"🔄 <b>ریست سکه‌ها</b>\n{LINE}\nسکهٔ همهٔ اعضای این گروه به <b>{START_COINS}</b> برگردانده شود؟",
-               kb([btn("✅ بله، ریست شود", a="coin_all_y", c=c)], [btn("❌ لغو", a="coins", c=c)]))
+               kb([btn("✅ بله، ریست شود", R, a="coin_all_y", c=c)], [btn("❌ لغو", a="coins", c=c)]))
     await cb.answer()
 
 
@@ -694,9 +713,9 @@ async def mybd_view(s, user_id: int):
         text = (f"🎂 <b>تولد شما ثبت شده است</b>\n{LINE}\n"
                 f"تاریخ تولد شما به تاریخ <b>{fmt_bd(b.year, b.month, b.day)}</b> ثبت شده است.\n"
                 "در صورت نیاز، دکمهٔ ویرایش پایین را بزنید 👇")
-        return text, kb([btn("✏️ ویرایش تاریخ تولد", a="bd_edit")], [btn("🗑 حذف تاریخ تولد", a="bd_del")])
+        return text, kb([btn("✏️ ویرایش تاریخ تولد", P, a="bd_edit")], [btn("🗑 حذف تاریخ تولد", R, a="bd_del")])
     return (f"🎂 <b>تولد من</b>\n{LINE}\nهنوز تاریخ تولدت ثبت نشده است.\n"
-            "روز تولدت ربات در گروه برایت تبریک می‌فرستد 🎉"), kb([btn("🎂 ثبت تاریخ تولد", a="bd_edit")])
+            "روز تولدت ربات در گروه برایت تبریک می‌فرستد 🎉"), kb([btn("🎂 ثبت تاریخ تولد", G, a="bd_edit")])
 
 
 @router.callback_query(Menu.filter(F.a == "mybd"))
@@ -780,8 +799,8 @@ async def mem(cb: CallbackQuery, callback_data: Menu, session, settings: Setting
 @router.callback_query(Menu.filter(F.a == "ban"))
 async def ban_confirm(cb: CallbackQuery, callback_data: Menu):
     d = callback_data
-    await show(cb, f"🚫 ❖ <b>تأیید بن کاربر</b> ❖\n{LINE}\nآیا مطمئنید این کاربر از گروه بن شود؟\n⚠️ این اقدام فوراً اعمال می‌شود؛ رفع بن فقط از پنل شماست.",
-               kb([btn("✅ بله، بن شود", a="ban_ok", c=d.c, u=d.u, p=d.p)],
+    await show(cb, f"<b>🚫 تأیید بن کاربر</b>\n\nآیا مطمئنید این کاربر از گروه بن شود؟\n⚠️ این اقدام فوراً اعمال می‌شود؛ رفع بن فقط از پنل شماست.",
+               kb([btn("✅ بله، بن شود", R, a="ban_ok", c=d.c, u=d.u, p=d.p)],
                   [btn("↩️ انصراف", a="mem", c=d.c, u=d.u, p=d.p)]))
     await cb.answer()
 
@@ -862,7 +881,7 @@ async def reason_ask(cb: CallbackQuery, callback_data: Menu, session, settings: 
     minutes = int(d.v or chat.mute_minutes) if d.a == "mute" else 0
     await state.set_state(Form.reason)
     await state.update_data(chat_id=d.c, user_id=d.u, page=d.p, act=d.a, minutes=minutes)
-    await show(cb, f"📝 ❖ <b>ثبت دلیل</b> ❖\n{LINE}\n▸ اقدام: <b>{_act_label(d.a, minutes)}</b>\n▸ کاربر: «{esc(t.full_name)}»\n{THIN}\n"
+    await show(cb, f"<b>📝 ثبت دلیل</b>\n\n• اقدام: <b>{_act_label(d.a, minutes)}</b>\n• کاربر: «{esc(t.full_name)}»\n{THIN}\n"
                    "✍️ دلیل را بفرستید (حداکثر ۲۰۰ حرف). دلیل در گروه هم اعلام می‌شود 👇",
                kb([btn("❌ لغو", a="mem", c=d.c, u=d.u, p=d.p)]))
     await cb.answer()
@@ -932,10 +951,10 @@ async def title_ask(cb: CallbackQuery, callback_data: Menu, session, state: FSMC
     await state.update_data(chat_id=d.c, user_id=d.u, page=d.p)
     rows = []
     if t.title:
-        rows.append([btn("🗑 حذف لقب", a="ttl_del", c=d.c, u=d.u, p=d.p)])
+        rows.append([btn("🗑 حذف لقب", R, a="ttl_del", c=d.c, u=d.u, p=d.p)])
     rows.append([btn("❌ لغو", a="mem", c=d.c, u=d.u, p=d.p)])
     cur = esc(t.title) if t.title else "ندارد"
-    await show(cb, f"🏷 ❖ <b>انتخاب لقب</b> ❖\n{LINE}\n▸ عضو: {esc(t.full_name)}\n▸ لقب فعلی: <b>{cur}</b>\n{THIN}\n✍️ لقب جدید را بفرستید (حداکثر ۴۰ حرف) 👇", kb(*rows))
+    await show(cb, f"<b>🏷 انتخاب لقب</b>\n\n• عضو: {esc(t.full_name)}\n• لقب فعلی: <b>{cur}</b>\n{THIN}\n✍️ لقب جدید را بفرستید (حداکثر ۴۰ حرف) 👇", kb(*rows))
     await cb.answer()
 
 
@@ -980,7 +999,7 @@ async def title_del(cb: CallbackQuery, callback_data: Menu, session, settings: S
 async def find(cb: CallbackQuery, callback_data: Menu, state: FSMContext):
     await state.set_state(Form.find)
     await state.update_data(chat_id=callback_data.c)
-    await show(cb, f"🔍 ❖ <b>جستجوی عضو</b> ❖\n{LINE}\n✍️ آیدی عددی یا @یوزرنیم را بفرستید 👇", kb([btn("❌ لغو", a="members", c=callback_data.c)]))
+    await show(cb, f"<b>🔍 جستجوی عضو</b>\n\n✍️ آیدی عددی یا @یوزرنیم را بفرستید 👇", kb([btn("❌ لغو", a="members", c=callback_data.c)]))
     await cb.answer()
 
 
@@ -1020,9 +1039,9 @@ async def bd_member(cb: CallbackQuery, callback_data: Menu, session, state: FSMC
     cur = fmt_bd(b.year, b.month, b.day) if b else "ثبت نشده"
     rows = []
     if b:
-        rows.append([btn("🗑 حذف تولد", a="bd_mdel", c=d.c, u=d.u, p=d.p, v=d.v)])
+        rows.append([btn("🗑 حذف تولد", R, a="bd_mdel", c=d.c, u=d.u, p=d.p, v=d.v)])
     rows.append([btn("❌ لغو", a=back, c=d.c, u=d.u, p=d.p)])
-    await show(cb, f"🎂 ❖ <b>ثبت تاریخ تولد</b> ❖\n{LINE}\n▸ تولد فعلی: <b>{cur}</b>\n{THIN}\n"
+    await show(cb, f"<b>🎂 ثبت تاریخ تولد</b>\n\n• تولد فعلی: <b>{cur}</b>\n{THIN}\n"
                    "✍️ تاریخ جدید را به شمسی بفرستید:\n<code>1380/05/20</code> یا <code>05/20</code>", kb(*rows))
     await cb.answer()
 
@@ -1093,7 +1112,7 @@ async def unban_from_list(cb: CallbackQuery, callback_data: Menu, session, bot: 
 async def unban_by_id(cb: CallbackQuery, callback_data: Menu, state: FSMContext):
     await state.set_state(Form.unban_id)
     await state.update_data(chat_id=callback_data.c)
-    await show(cb, f"♻️ ❖ <b>رفع بن با آیدی</b> ❖\n{LINE}\n✍️ آیدی عددی کاربر را بفرستید تا بنش برداشته شود 👇",
+    await show(cb, f"<b>♻️ رفع بن با آیدی</b>\n\n✍️ آیدی عددی کاربر را بفرستید تا بنش برداشته شود 👇",
                kb([btn("❌ لغو", a="bans", c=callback_data.c)]))
     await cb.answer()
 
@@ -1122,7 +1141,7 @@ async def unban_id_msg(m: Message, state: FSMContext, session, bot: Bot):
 async def ann(cb: CallbackQuery, callback_data: Menu, state: FSMContext):
     await state.set_state(Form.announce)
     await state.update_data(chat_id=callback_data.c)
-    await show(cb, f"📢 ❖ <b>ارسال اطلاعیه</b> ❖\n{LINE}\n✍️ متن اطلاعیه را بفرستید.\n💡 قالب‌بندی تلگرام (bold، لینک و …) حفظ می‌شود.",
+    await show(cb, f"<b>📢 ارسال اطلاعیه</b>\n\n✍️ متن اطلاعیه را بفرستید.\n💡 قالب‌بندی تلگرام (bold، لینک و …) حفظ می‌شود.",
                kb([btn("❌ لغو", a="home", c=callback_data.c)]))
     await cb.answer()
 
@@ -1132,8 +1151,8 @@ async def ann_text(m: Message, state: FSMContext):
     c = (await state.get_data())["chat_id"]
     await state.update_data(text=m.html_text)
     await state.set_state(None)
-    await m.answer(f"👁 ❖ <b>پیش‌نمایش اطلاعیه</b> ❖\n{LINE}\n{announce_text(m.html_text)}\n{LINE}\n👇 ارسال شود؟", reply_markup=kb(
-        [btn("📤 ارسال", a="ann_go", c=c, v="0"), btn("📌 ارسال و پین", a="ann_go", c=c, v="1")],
+    await m.answer(f"<b>👁 پیش‌نمایش اطلاعیه</b>\n\n{announce_text(m.html_text)}\n{LINE}\n👇 ارسال شود؟", reply_markup=kb(
+        [btn("📤 ارسال", G, a="ann_go", c=c, v="0"), btn("📌 ارسال و پین", P, a="ann_go", c=c, v="1")],
         [btn("❌ لغو", a="home", c=c)]))
 
 
@@ -1151,7 +1170,7 @@ async def ann_go(cb: CallbackQuery, callback_data: Menu, state: FSMContext, sess
         return await cb.answer(f"❌ {e.message}"[:190], show_alert=True)
     await audit(session, d.c, cb.from_user.id, cb.from_user.full_name, "announce", None, "با پین" if d.v == "1" else "")
     await state.clear()
-    await show(cb, f"✅ ❖ <b>اطلاعیه ارسال شد</b> ❖\n{LINE}\nپیام شما با موفقیت در گروه منتشر شد 🎉", kb([btn("🔙 منو", a="home", c=d.c)]))
+    await show(cb, f"<b>✅ اطلاعیه ارسال شد</b>\n\nپیام شما با موفقیت در گروه منتشر شد 🎉", kb([btn("🔙 منو", a="home", c=d.c)]))
     await cb.answer()
 
 
@@ -1178,7 +1197,7 @@ async def asgv(cb: CallbackQuery, callback_data: Menu, session):
 async def asg_new(cb: CallbackQuery, callback_data: Menu, state: FSMContext):
     await state.set_state(Form.a_title)
     await state.update_data(chat_id=callback_data.c)
-    await show(cb, f"📝 ❖ <b>تکلیف جدید</b> ❖\n{LINE}\n✍️ عنوان تکلیف را بفرستید 👇", kb([btn("❌ لغو", a="asg", c=callback_data.c)]))
+    await show(cb, f"<b>📝 تکلیف جدید</b>\n\n✍️ عنوان تکلیف را بفرستید 👇", kb([btn("❌ لغو", a="asg", c=callback_data.c)]))
     await cb.answer()
 
 
@@ -1186,7 +1205,7 @@ async def asg_new(cb: CallbackQuery, callback_data: Menu, state: FSMContext):
 async def asg_title(m: Message, state: FSMContext):
     await state.update_data(title=m.text.strip()[:200])
     await state.set_state(Form.a_due)
-    await m.answer(f"🗓 ❖ <b>مهلت تحویل</b> ❖\n{LINE}\n✍️ تاریخ را به شمسی و وقت تهران بفرستید:\nمثال: <code>1405/10/05 18:00</code>\n"
+    await m.answer(f"<b>🗓 مهلت تحویل</b>\n\n✍️ تاریخ را به شمسی و وقت تهران بفرستید:\nمثال: <code>1405/10/05 18:00</code>\n"
                    "💡 اگر ساعت ننویسید، ۲۳:۵۹ در نظر گرفته می‌شود.\n❌ لغو: /cancel")
 
 
@@ -1202,7 +1221,7 @@ async def asg_due(m: Message, state: FSMContext, session):
     await audit(session, a.chat_id, m.from_user.id, m.from_user.full_name, "asg_new", None, a.title)
     await state.clear()
     text, markup = assignment_view(a)
-    await m.answer(f"✅ ❖ <b>تکلیف ثبت شد</b> ❖\n🔔 یادآوری خودکار ۲۴ ساعت و ۱ ساعت قبل از مهلت در گروه ارسال می‌شود.\n{LINE}\n" + text,
+    await m.answer(f"<b>✅ تکلیف ثبت شد</b>\n\n🔔 یادآوری خودکار ۲۴ ساعت و ۱ ساعت قبل از مهلت در گروه ارسال می‌شود.\n{LINE}\n" + text,
                    reply_markup=markup)
 
 
@@ -1226,8 +1245,8 @@ async def asg_del(cb: CallbackQuery, callback_data: Menu, session):
     if not a or a.chat_id != d.c:
         return await cb.answer("پیدا نشد.", show_alert=True)
     if d.v != "1":
-        return await show(cb, f"🗑 ❖ <b>حذف تکلیف</b> ❖\n{LINE}\nتکلیف «{esc(a.title)}» حذف شود؟", kb(
-            [btn("✅ حذف", a="asg_del", c=d.c, u=d.u, v="1")], [btn("↩️ انصراف", a="asgv", c=d.c, u=d.u)]))
+        return await show(cb, f"<b>🗑 حذف تکلیف</b>\n\nتکلیف «{esc(a.title)}» حذف شود؟", kb(
+            [btn("✅ حذف", R, a="asg_del", c=d.c, u=d.u, v="1")], [btn("↩️ انصراف", a="asgv", c=d.c, u=d.u)]))
     await audit(session, d.c, cb.from_user.id, cb.from_user.full_name, "asg_del", None, a.title)
     await session.delete(a)
     await session.flush()
@@ -1259,7 +1278,7 @@ async def cdv(cb: CallbackQuery, callback_data: Menu, session):
 async def cd_new(cb: CallbackQuery, callback_data: Menu, state: FSMContext):
     await state.set_state(Form.c_title)
     await state.update_data(chat_id=callback_data.c)
-    await show(cb, f"⏳ ❖ <b>شمارش معکوس جدید</b> ❖\n{LINE}\n✍️ عنوان رویداد را بفرستید (مثلاً «امتحان میان‌ترم») 👇",
+    await show(cb, f"<b>⏳ شمارش معکوس جدید</b>\n\n✍️ عنوان رویداد را بفرستید (مثلاً «امتحان میان‌ترم») 👇",
                kb([btn("❌ لغو", a="cd", c=callback_data.c)]))
     await cb.answer()
 
@@ -1268,7 +1287,7 @@ async def cd_new(cb: CallbackQuery, callback_data: Menu, state: FSMContext):
 async def cd_title(m: Message, state: FSMContext):
     await state.update_data(title=m.text.strip()[:200])
     await state.set_state(Form.c_due)
-    await m.answer(f"🗓 ❖ <b>تاریخ رویداد</b> ❖\n{LINE}\n✍️ تاریخ را به شمسی و وقت تهران بفرستید:\nمثال: <code>1405/10/20 09:00</code>\n"
+    await m.answer(f"<b>🗓 تاریخ رویداد</b>\n\n✍️ تاریخ را به شمسی و وقت تهران بفرستید:\nمثال: <code>1405/10/20 09:00</code>\n"
                    "💡 اگر ساعت ننویسید، ۲۳:۵۹ در نظر گرفته می‌شود.\n❌ لغو: /cancel")
 
 
@@ -1284,7 +1303,7 @@ async def cd_due(m: Message, state: FSMContext, session):
     await audit(session, c.chat_id, m.from_user.id, m.from_user.full_name, "cd_new", None, c.title)
     await state.clear()
     text, markup = countdown_view(c)
-    await m.answer(f"✅ ❖ <b>رویداد ثبت شد</b> ❖\n📡 برای نمایش در گروه، «ارسال» یا «ارسال و سنجاق» را بزنید.\n{LINE}\n" + text, reply_markup=markup)
+    await m.answer(f"<b>✅ رویداد ثبت شد</b>\n\n📡 برای نمایش در گروه، «ارسال» یا «ارسال و سنجاق» را بزنید.\n{LINE}\n" + text, reply_markup=markup)
 
 
 @router.callback_query(Menu.filter(F.a == "cd_post"))
@@ -1319,8 +1338,8 @@ async def cd_del(cb: CallbackQuery, callback_data: Menu, session, bot: Bot):
     if not c or c.chat_id != d.c:
         return await cb.answer("پیدا نشد.", show_alert=True)
     if d.v != "1":
-        return await show(cb, f"🗑 ❖ <b>حذف رویداد</b> ❖\n{LINE}\n«{esc(c.title)}» حذف شود؟", kb(
-            [btn("✅ حذف", a="cd_del", c=d.c, u=d.u, v="1")], [btn("↩️ انصراف", a="cdv", c=d.c, u=d.u)]))
+        return await show(cb, f"<b>🗑 حذف رویداد</b>\n\n«{esc(c.title)}» حذف شود؟", kb(
+            [btn("✅ حذف", R, a="cd_del", c=d.c, u=d.u, v="1")], [btn("↩️ انصراف", a="cdv", c=d.c, u=d.u)]))
     if c.message_id:
         try:
             await bot.delete_message(c.chat_id, c.message_id)
@@ -1395,9 +1414,9 @@ async def set_value(cb: CallbackQuery, callback_data: Menu, session, settings: S
 # ---------- قوانین گروه ----------
 def rules_view(chat: Chat):
     c = chat.id
-    return (f"📜 ❖ <b>قوانین فعلی گروه</b> ❖\n{LINE}\n{chat.rules or DEFAULT_RULES}\n{LINE}\n"
+    return (f"<b>📜 قوانین فعلی گروه</b>\n\n{chat.rules or DEFAULT_RULES}\n{LINE}\n"
             "💡 این متن در بخش «قوانین» (دکمهٔ قوانین گروه و منوی ai) نمایش داده می‌شود."), kb(
-        [btn("✏️ ویرایش", a="rules_edit", c=c)], [btn("↩️ بازگشت به پیش‌فرض", a="rules_reset", c=c)],
+        [btn("✏️ ویرایش", P, a="rules_edit", c=c)], [btn("↩️ بازگشت به پیش‌فرض", a="rules_reset", c=c)],
         [btn("🔙 تنظیمات", a="set", c=c)])
 
 
@@ -1415,7 +1434,7 @@ async def rules_edit(cb: CallbackQuery, callback_data: Menu, session, state: FSM
         return await cb.answer("⛔ فقط استاد می‌تواند قوانین را تغییر دهد.", show_alert=True)
     await state.set_state(Form.rules)
     await state.update_data(chat_id=callback_data.c)
-    await show(cb, f"✏️ ❖ <b>ویرایش قوانین</b> ❖\n{LINE}\n✍️ متن جدید قوانین را در یک پیام بفرستید.\n💡 هر قانون در یک خط؛ ایموجی و bold مجاز است.",
+    await show(cb, f"<b>✏️ ویرایش قوانین</b>\n\n✍️ متن جدید قوانین را در یک پیام بفرستید.\n💡 هر قانون در یک خط؛ ایموجی و bold مجاز است.",
                kb([btn("❌ لغو", a="rules", c=callback_data.c)]))
     await cb.answer()
 
@@ -1447,13 +1466,13 @@ async def rules_reset(cb: CallbackQuery, callback_data: Menu, session, settings:
 async def schedule_view(s, chat: Chat):
     cid = chat.id
     slots = (await s.scalars(select(ClassSlot).where(ClassSlot.chat_id == cid))).all()
-    text = (f"📅 ❖ <b>برنامهٔ هفتگی کلاس</b> ❖\n{LINE}\n"
+    text = (f"<b>📅 برنامهٔ هفتگی کلاس</b>\n\n"
             "بچه‌ها با نوشتن <code>ai برنامه</code> یا از منوی ai، برنامهٔ امروز، فردا و کل هفته را می‌بینند.\n"
             f"{THIN}\n" + sched.week_text(slots, head=False))
-    rows = [[btn("➕ افزودن کلاس", a="sch_new", c=cid)], [btn("📥 بارگذاری برنامهٔ کلاس ۱۰۴", a="sch_104", c=cid)]]
+    rows = [[btn("➕ افزودن کلاس", G, a="sch_new", c=cid)], [btn("📥 بارگذاری برنامهٔ کلاس ۱۰۴", P, a="sch_104", c=cid)]]
     if slots:
-        rows += [[btn("🗑 حذف کلاس", a="sch_del", c=cid), btn("🧹 پاک‌کردن همه", a="sch_clr", c=cid)],
-                 [btn("📤 ارسال برنامه به گروه", a="sch_send", c=cid)]]
+        rows += [[btn("🗑 حذف کلاس", R, a="sch_del", c=cid), btn("🧹 پاک‌کردن همه", R, a="sch_clr", c=cid)],
+                 [btn("📤 ارسال برنامه به گروه", G, a="sch_send", c=cid)]]
     rows.append([btn("🔙 بازگشت", a="grp", c=cid, v="class")])
     return text, kb(*rows)
 
@@ -1471,7 +1490,7 @@ async def sch_new(cb: CallbackQuery, callback_data: Menu, state: FSMContext):
     await state.clear()
     c = callback_data.c
     days = [btn(name, a="sch_day", c=c, v=str(i)) for i, name in enumerate(sched.DAYS)]
-    await show(cb, f"📅 ❖ <b>افزودن کلاس</b> ❖\n{LINE}\nکلاس برای کدام روز هفته است؟ 👇",
+    await show(cb, f"<b>📅 افزودن کلاس</b>\n\nکلاس برای کدام روز هفته است؟ 👇",
                kb(days[:3], days[3:6], days[6:], [btn("❌ لغو", a="sch", c=c)]))
     await cb.answer()
 
@@ -1485,12 +1504,12 @@ async def sch_day(cb: CallbackQuery, callback_data: Menu, session, state: FSMCon
         return await cb.answer(f"سقف {sched.MAX_SLOTS} کلاس پر شده؛ چند مورد را حذف کنید.", show_alert=True)
     await state.set_state(Form.s_add)
     await state.update_data(chat_id=d.c, day=int(d.v))
-    await show(cb, f"📅 ❖ <b>کلاس‌های {sched.DAYS[int(d.v)]}</b> ❖\n{LINE}\n"
+    await show(cb, f"<b>📅 کلاس‌های {sched.DAYS[int(d.v)]}</b>\n\n"
                    "✍️ هر کلاس را در یک خط بفرستید (می‌توانید چند خط را یکجا بفرستید):\n\n"
                    f"<code>{sched.EXAMPLE}</code>\n\n"
-                   "▸ جداکننده <code>|</code> یا <code>،</code> است\n"
-                   "▸ به‌جای ساعت، شمارهٔ زنگ را بنویسید؛ درس دو زنگه را مثل <code>3-4</code> بنویسید\n"
-                   "▸ مکان و استاد اختیاری‌اند\n❌ لغو: /cancel",
+                   "• جداکننده <code>|</code> یا <code>،</code> است\n"
+                   "• به‌جای ساعت، شمارهٔ زنگ را بنویسید؛ درس دو زنگه را مثل <code>3-4</code> بنویسید\n"
+                   "• مکان و استاد اختیاری‌اند\n❌ لغو: /cancel",
                kb([btn("❌ لغو", a="sch", c=d.c)]))
     await cb.answer()
 
@@ -1531,7 +1550,7 @@ async def sch_del(cb: CallbackQuery, callback_data: Menu, session):
     if pages > 1:
         rows.append(pager("sch_del", d.c, page, pages))
     rows.append([btn("🔙 بازگشت", a="sch", c=d.c)])
-    await show(cb, f"🗑 ❖ <b>حذف کلاس</b> ❖\n{LINE}\nکلاسی را که می‌خواهید حذف شود انتخاب کنید 👇", kb(*rows))
+    await show(cb, f"<b>🗑 حذف کلاس</b>\n\nکلاسی را که می‌خواهید حذف شود انتخاب کنید 👇", kb(*rows))
     await cb.answer()
 
 
@@ -1542,8 +1561,8 @@ async def sch_rm(cb: CallbackQuery, callback_data: Menu, session):
     if not x or x.chat_id != d.c:
         return await cb.answer("پیدا نشد.", show_alert=True)
     if d.v != "1":
-        return await show(cb, f"🗑 ❖ <b>حذف کلاس</b> ❖\n{LINE}\n«{esc(x.title)}» ({sched.DAYS[x.weekday]}، {sched.period_label(x)}) حذف شود؟",
-                          kb([btn("✅ حذف", a="sch_rm", c=d.c, u=d.u, v="1")], [btn("↩️ انصراف", a="sch_del", c=d.c)]))
+        return await show(cb, f"<b>🗑 حذف کلاس</b>\n\n«{esc(x.title)}» ({sched.DAYS[x.weekday]}، {sched.period_label(x)}) حذف شود؟",
+                          kb([btn("✅ حذف", R, a="sch_rm", c=d.c, u=d.u, v="1")], [btn("↩️ انصراف", a="sch_del", c=d.c)]))
     await audit(session, d.c, cb.from_user.id, cb.from_user.full_name, "sch_del", None, x.title)
     await session.delete(x)
     await session.flush()
@@ -1556,8 +1575,8 @@ async def sch_rm(cb: CallbackQuery, callback_data: Menu, session):
 async def sch_clr(cb: CallbackQuery, callback_data: Menu, session):
     d = callback_data
     if d.v != "1":
-        return await show(cb, f"🧹 ❖ <b>پاک‌کردن برنامه</b> ❖\n{LINE}\nهمهٔ کلاس‌های برنامهٔ هفتگی حذف شود؟ (مثلاً برای شروع ترم جدید)",
-                          kb([btn("✅ بله، همه حذف شود", a="sch_clr", c=d.c, v="1")], [btn("↩️ انصراف", a="sch", c=d.c)]))
+        return await show(cb, f"<b>🧹 پاک‌کردن برنامه</b>\n\nهمهٔ کلاس‌های برنامهٔ هفتگی حذف شود؟ (مثلاً برای شروع ترم جدید)",
+                          kb([btn("✅ بله، همه حذف شود", R, a="sch_clr", c=d.c, v="1")], [btn("↩️ انصراف", a="sch", c=d.c)]))
     await session.execute(delete(ClassSlot).where(ClassSlot.chat_id == d.c))
     await audit(session, d.c, cb.from_user.id, cb.from_user.full_name, "sch_clear", None, "")
     text, markup = await schedule_view(session, await session.get(Chat, d.c))
@@ -1583,9 +1602,9 @@ async def sch_send(cb: CallbackQuery, callback_data: Menu, session, bot: Bot):
 async def sch_104(cb: CallbackQuery, callback_data: Menu, session):
     d = callback_data
     if d.v != "1":
-        return await show(cb, f"📥 ❖ <b>بارگذاری برنامهٔ کلاس ۱۰۴</b> ❖\n{LINE}\nبرنامهٔ هفتگی ۱۰۴ (دهم کامپیوتر) ثبت شود؟\n"
+        return await show(cb, f"<b>📥 بارگذاری برنامهٔ کلاس ۱۰۴</b>\n\nبرنامهٔ هفتگی ۱۰۴ (دهم کامپیوتر) ثبت شود؟\n"
                               "⚠️ اگر برنامه‌ای از قبل ثبت شده باشد، با این برنامه جایگزین می‌شود.",
-                          kb([btn("✅ بله، بارگذاری شود", a="sch_104", c=d.c, v="1")], [btn("↩️ انصراف", a="sch", c=d.c)]))
+                          kb([btn("✅ بله، بارگذاری شود", G, a="sch_104", c=d.c, v="1")], [btn("↩️ انصراف", a="sch", c=d.c)]))
     await session.execute(delete(ClassSlot).where(ClassSlot.chat_id == d.c))
     for it in sched.class104_slots():
         session.add(ClassSlot(chat_id=d.c, **it))
