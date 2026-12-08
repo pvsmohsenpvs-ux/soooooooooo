@@ -171,17 +171,19 @@ def popular_ids(games: list, n: int = 3) -> set:
 
 
 def sections(today: list, tomorrow: list, limit: int = 30):
-    """[(عنوان بخش, [(بازی, محبوب؟)])] به ترتیب: زنده‌ها، بازی‌های امروز، بازی‌های فردا.
+    """[(عنوان بخش, [(بازی, محبوب؟)])] به ترتیب: زنده‌ها، تمام‌شده‌های امروز، بازی‌های امروز (در آستانهٔ شروع یا شروع‌نشده)، فردا.
     در هر بخش ۳ بازی محبوب بالا و پین می‌شوند (علامت 🟡)."""
     pop = popular_ids(today)
     pop_t = popular_ids(tomorrow)
     live = [m for m in today if _kind(m) in ("live", "ht")]
-    live_ids = {m["id"] for m in live}
-    later = [m for m in today if m["id"] not in live_ids]
+    done = [m for m in today if _kind(m) == "ft"]
+    later = [m for m in today if _kind(m) not in ("live", "ht", "ft")]
     first = lambda ms, ids: sorted(ms, key=lambda m: m["id"] not in ids)   # sort پایدار؛ ترتیب ساعت حفظ می‌شود
     out = []
     if live:
         out.append((fa.RLM + "🔴 ━━ زنده‌ها ━━ 🔴", [(m, m["id"] in pop) for m in first(live, pop)]))
+    if done:
+        out.append((fa.RLM + "✅ ━━ بازی‌های تموم‌شدهٔ امروز ━━ ✅", [(m, m["id"] in pop) for m in first(done, pop)]))
     if later:
         out.append((fa.RLM + "📅 ━━ بازی‌های امروز ━━ 📅", [(m, m["id"] in pop) for m in first(later, pop)]))
     if tomorrow:

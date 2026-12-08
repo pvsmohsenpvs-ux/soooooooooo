@@ -12,6 +12,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMar
 from sqlalchemy import func, select
 
 from app import ai, apifootball, football, hafez
+from app import fa_football as fa
 from app import schedule as sched
 from app.coins import get_wallet
 from app.callbacks import AiMenu
@@ -414,8 +415,15 @@ async def on_menu(cb: CallbackQuery, callback_data: AiMenu, bot: Bot, session, s
             if not (irn or apf):
                 return await cb.answer("⚠️ الان به سرویس فوتبال ایران وصل نشدم؛ کمی بعد دوباره امتحان کن." if apf is None
                                        else "🇮🇷 امروز بازی ایرانی نداریم.", show_alert=True)
-            rows = [mk(iran.label(g), f"fi{g.id}") for g in irn]
-            rows += [mk(apifootball.button_label(g), f"fx{g['id']}") for g in (apf or [])[:20]]
+            items = [(iran._kind(g), iran.label(g), f"fi{g.id}") for g in irn]
+            items += [(apifootball._kind(g["status"]), apifootball.button_label(g), f"fx{g['id']}") for g in (apf or [])[:20]]
+            rows = []   # همان ترتیب فوتبال خارجی: زنده‌ها، تمام‌شده‌ها، بازی‌های امروز
+            for head, ok in ((fa.RLM + "🔴 ━━ زنده‌ها ━━ 🔴", lambda k: k in ("live", "ht")),
+                             (fa.RLM + "✅ ━━ بازی‌های تموم‌شدهٔ امروز ━━ ✅", lambda k: k == "ft"),
+                             (fa.RLM + "📅 ━━ بازی‌های امروز ━━ 📅", lambda k: k not in ("live", "ht", "ft"))):
+                part = [mk(t, a) for k, t, a in items if ok(k)]
+                if part:
+                    rows += [mk(head, "nop")] + part
             head = "🇮🇷 <b>فوتبال ایران · بازی‌های امروز</b>"
         else:
             if not football.enabled():
