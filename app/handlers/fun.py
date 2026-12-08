@@ -11,7 +11,7 @@ from aiogram.exceptions import TelegramAPIError
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 from sqlalchemy import func, select
 
-from app import ai, hafez
+from app import ai, football, hafez
 from app import schedule as sched
 from app.coins import get_wallet
 from app.callbacks import AiMenu
@@ -83,7 +83,7 @@ def menu_markup(uid: int, view: str = "home") -> InlineKeyboardMarkup:
     else:
         return InlineKeyboardMarkup(inline_keyboard=[
             [b("🎮 تست‌ها", "c_t")], [b("🎯 بازی‌ها", "c_g")],
-            [b("🔮 فال حافظ", "fal"), b("📅 برنامهٔ کلاسی", "c_s")], [b("👤 پروفایل و لیدربورد", "c_p")], [b("📜 قوانین و راهنما", "c_r")],
+            [b("🔮 فال حافظ", "fal"), b("📅 برنامهٔ کلاسی", "c_s")], [b("⚽ فوتبال امروز", "fb")], [b("👤 پروفایل و لیدربورد", "c_p")], [b("📜 قوانین و راهنما", "c_r")],
             [b("✖️ بستن منو", "close")]])
     back = {"ttt": "c_g", "tttbot": "c_ttt"}.get(view, "home")  # بازگشت به یک مرحله قبل
     rows.append([b("🔙 بازگشت", back), b("✖️ بستن منو", "close")])
@@ -312,6 +312,12 @@ async def on_menu(cb: CallbackQuery, callback_data: AiMenu, bot: Bot, session, s
     d, u = callback_data, cb.from_user
     chat_id = cb.message.chat.id
 
+    if d.a.startswith("fm"):  # نتیجهٔ بازی فوتبال: برای همهٔ اعضا آزاد است
+        if not d.a[2:].isdigit():
+            return await cb.answer()
+        m = await football.match(int(d.a[2:]))
+        return await cb.answer(football.popup_text(m) if m else "⚠️ الان نتیجه رو نتونستم بگیرم؛ کمی بعد دوباره بزن.",
+                               show_alert=True)
     if d.a not in ("close", "coin_h", "coin_t") and u.id != d.u:  # منو فقط برای کسی که صدا زده
         return await cb.answer("🙅‍♂️ این منو مال یکی دیگه‌ست! برای استفاده از ai خودت بنویس ai تا منوی خودت بیاد 😉🤖",
                                show_alert=True)
@@ -339,6 +345,23 @@ async def on_menu(cb: CallbackQuery, callback_data: AiMenu, bot: Bot, session, s
         with suppress(TelegramAPIError):
             await cb.message.edit_text(text)
         return await cb.answer("✅ درست بود!" if win else "❌ اشتباه بود!")
+    if d.a == "fb":  # بازی‌های فوتبال امروز؛ با کلیک روی هر بازی نتیجهٔ همان لحظه نشان داده می‌شود
+        if not football.enabled():
+            return await cb.answer("⚽ قابلیت فوتبال هنوز تنظیم نشده (FOOTBALL_API_KEY).", show_alert=True)
+        if _cool(("fb", chat_id), 15):
+            return await cb.answer("⏳ همین الان لیست رو فرستادم؛ چند ثانیه صبر کن.", show_alert=True)
+        games = await football.today_matches()
+        if games is None:
+            return await cb.answer("⚠️ الان به سرویس فوتبال وصل نشدم؛ کمی بعد دوباره امتحان کن.", show_alert=True)
+        if not games:
+            return await cb.answer("⚽ امروز بازی‌ای توی لیگ‌های پشتیبانی‌شده نیست.", show_alert=True)
+        rows = [[InlineKeyboardButton(text=football.button_label(g), callback_data=AiMenu(u=0, a=f"fm{g['id']}").pack())]
+                for g in games[:25]]
+        sent = await bot.send_message(chat_id, f"⚽ <b>بازی‌های امروز</b>\n{LINE}\nروی هر بازی بزن تا نتیجهٔ همان لحظه رو ببینی 👇",
+                                      reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+        asyncio.create_task(_delete_later(bot, chat_id, sent.message_id, 1800))
+        await cb.answer()
+        return await _drop_menu(cb)
     if d.a == "board":  # لیدربورد به‌صورت پاپ‌آپ؛ منو بعد از انتخاب پاک می‌شود
         await cb.answer(await _board_alert(session, chat_id), show_alert=True)
         return await _drop_menu(cb)
