@@ -9,6 +9,8 @@ from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.exceptions import TelegramAPIError
 from aiogram.types import BotCommandScopeAllPrivateChats, BotCommandScopeChat
 
+from sqlalchemy import text
+
 from app import config, db, scheduler
 from app.features import parse_birthday
 from app.handlers import fun, group, panel, ttt
@@ -33,6 +35,9 @@ async def main() -> None:
     settings = config.load()
     db.init(settings.database_url)
     await db.create_all()
+    # لینک‌های دعوتِ ذخیره‌شده با ربات قبلی بعد از حذف آن ربات باطل می‌شوند؛ پاک می‌شوند تا دوباره ساخته شوند
+    async with db.engine.begin() as conn:
+        await conn.execute(text("UPDATE chats SET invite_link = NULL"))
     await seed_owner_birthday(settings)
 
     bot = Bot(settings.bot_token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))

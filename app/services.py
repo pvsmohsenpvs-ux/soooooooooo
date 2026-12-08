@@ -1,3 +1,5 @@
+import logging
+
 from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError
 from sqlalchemy import select
@@ -76,17 +78,35 @@ async def sync_admins(bot: Bot, s, chat_id: int) -> None:
             m.role = "teacher" if a.status == "creator" else "assistant"
 
 
+log = logging.getLogger("group_link")
+
+
 async def group_link(bot: Bot, s, chat_id: int):
-    """لینک بازگشت به گروه (یوزرنیم عمومی، یا لینک دعوت که ذخیره می‌شود)."""
+    """لینک بازگشت به گروه.
+
+    ۱) گروه عمومی: لینک یوزرنیم (هیچ‌وقت منقضی نمی‌شود)
+    ۲) سوپرگروه خصوصی: لینک t.me/c/... که برای اعضا مستقیم گروه را باز می‌کند و
+       منقضی/ابطال نمی‌شود (برخلاف لینک دعوت که با ابطال توسط ادمین «link has expired» می‌دهد)
+    ۳) فقط در غیر این صورت: لینک دعوت.
+    """
     chat = await s.get(Chat, chat_id)
-    if chat and chat.invite_link:
-        return chat.invite_link
     try:
         info = await bot.get_chat(chat_id)
-        if info.username:
-            link = f"https://t.me/{info.username}"
-        else:
-            link = info.invite_link or (await bot.create_chat_invite_link(chat_id, name="ثبت تولد")).invite_link
+    except TelegramAPIError:
+        info = None
+    if info is not None and info.username:
+        log.info("back link (public) chat=%s -> https://t.me/%s", chat_id, info.username)
+        return f"https://t.me/{info.username}"
+    sid = str(chat_id)
+    if sid.startswith("-100"):
+        log.info("back link (supergroup) chat=%s -> https://t.me/c/%s/1", chat_id, sid[4:])
+        return f"https://t.me/c/{sid[4:]}/1"
+    if chat and chat.invite_link:
+        log.warning("back link (OLD cached invite) chat=%s -> %s", chat_id, chat.invite_link)
+        return chat.invite_link
+    try:
+        link = (info.invite_link if info else None) or (
+            await bot.create_chat_invite_link(chat_id, name="ثبت تولد")).invite_link
     except TelegramAPIError:
         return None
     if chat:
