@@ -52,6 +52,7 @@ async def today_matches():
     if hit and time.monotonic() - hit[0] < LIST_TTL:
         return hit[1]
     now = datetime.now(TZ)
+    now_utc = now.astimezone(timezone.utc)
     start = now.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
     end = start + timedelta(days=1)
     # API روی «روز UTC» فیلتر می‌کند؛ بازه را کمی بازتر می‌گیریم و خودمان با وقت تهران جدا می‌کنیم
@@ -65,7 +66,8 @@ async def today_matches():
     out = []
     for m in data.get("matches", []):
         k = _kickoff(m)
-        if k and start <= k < end:
+        # بازی‌های امروز + بازی‌هایی که در ۴ ساعت اخیر شروع شده‌اند (مثلاً بازی ساعت ۲۳:۳۰ که بعد از نیمه‌شب هنوز ادامه دارد)
+        if k and (start <= k < end or now_utc - timedelta(hours=4) <= k < end):
             out.append(m)
     out.sort(key=lambda m: m["utcDate"])
     _cache["list"] = (time.monotonic(), out)
