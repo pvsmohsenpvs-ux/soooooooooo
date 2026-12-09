@@ -120,6 +120,13 @@ STYLE = {"close": "danger",
          "rules": "primary", "help": "primary", "bans": "danger"}
 
 
+def _day_icon() -> str:
+    """عدد روزِ امروز (شمسی، وقت تهران) داخل دایره؛ جای ایموجی 📅 که عددش ثابت است."""
+    import jdatetime
+    n = jdatetime.date.fromgregorian(date=datetime.now(TZ).date()).day
+    return chr(0x2460 + n - 1) if n <= 20 else chr(0x3251 + n - 21)
+
+
 def _btn(text: str, data: str, style: str | None = None) -> InlineKeyboardButton:
     if style:
         try:
@@ -162,7 +169,7 @@ def menu_markup(uid: int, view: str = "home") -> InlineKeyboardMarkup:
         rows = [[b("📜 قوانین", "rules"), b("📖 راهنما", "help")], [b("🚫 بن‌شده و سکوت‌شده", "bans")]]
     else:
         return InlineKeyboardMarkup(inline_keyboard=[
-            [b("📅 برنامهٔ کلاسی", "c_s"), b("⚽ فوتبال امروز", "c_fb")],
+            [b(f"{_day_icon()} برنامهٔ کلاسی", "c_s"), b("⚽ فوتبال امروز", "c_fb")],
             [b("🎯 بازی‌ها", "c_g"), b("🎮 تست‌ها", "c_t")],
             [b("💰 قیمت ارز", "c_pr"), b("🛡 پروکسی", "c_px")],
             [b("🔮 فال حافظ", "fal"), b("🛍 فروشگاه AI", "c_shop")],
