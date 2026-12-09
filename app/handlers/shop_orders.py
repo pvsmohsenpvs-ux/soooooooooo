@@ -106,6 +106,7 @@ async def _home_view(session, user_id: int, chat: Chat):
     rows = [[_ub("🔐 کانفیگ v2ray", "primary", a="v2", c=chat.id)], [_ub("📦 سفارش‌های من", "success", a="ord")]]
     if multi:
         rows.append([_ub("🔁 تغییر گروه", a="shop")])
+    rows.append([_ub("✖️ بستن منو", "danger", a="close")])
     return text, _mk(*rows)
 
 
@@ -117,12 +118,13 @@ async def _entry(target, session, user_id: int) -> None:
         text, markup = await _home_view(session, user_id, chats[0])
         return await _show(target, text, markup)
     await _show(target, f"🛍 ❖ <b>فروشگاه ai</b> ❖\n{LINE}\nبا سکهٔ کدام گروه خرید می‌کنی؟ 👇",
-                _mk(*[[_ub(f"💬 {c.title or c.id}"[:60], "primary", a="home", c=c.id)] for c in chats]))
+                _mk(*[[_ub(f"💬 {c.title or c.id}"[:60], "primary", a="home", c=c.id)] for c in chats], [_ub("✖️ بستن منو", "danger", a="close")]))
 
 
 async def _orders_view(session, user_id: int):
     return shop.orders_text(await shop.user_orders(session, user_id)), _mk(
-        [_ub("🔄 بروزرسانی", "primary", a="ord")], [_ub("🛍 فروشگاه", "success", a="shop")])
+        [_ub("🔄 بروزرسانی", "primary", a="ord")], [_ub("🛍 فروشگاه", "success", a="shop")],
+        [_ub("✖️ بستن منو", "danger", a="close")])
 
 
 @router.message(F.text == shop.SHOP_BTN)
@@ -141,6 +143,11 @@ async def btn_orders(m: Message, session, state: FSMContext):
 @router.callback_query(ShopU.filter())
 async def on_shop(cb: CallbackQuery, callback_data: ShopU, bot: Bot, session, settings, state: FSMContext):
     d, u = callback_data, cb.from_user
+    if d.a == "close":
+        await state.clear()
+        with suppress(TelegramAPIError):
+            await cb.message.delete()
+        return await cb.answer()
     if d.a == "shop":
         await state.clear()
         await _entry(cb, session, u.id)
@@ -161,10 +168,11 @@ async def on_shop(cb: CallbackQuery, callback_data: ShopU, bot: Bot, session, se
         return await cb.answer()
     if d.a == "v2":
         await state.clear()
-        rows = [[_ub(f"📦 {shop.fa(g)} گیگ · {shop.fa(shop.price(g))} سکه", "success", a="pk", c=chat.id, g=g)]
+        rows = [[_ub(f"📦 {shop.fa(g)} گیگ · {shop.fa(shop.price(g))} سکه", a="pk", c=chat.id, g=g)]
                 for g in shop.PACKS]
         rows.append([_ub(f"✏️ حجم دلخواه (حداقل {shop.fa(shop.MIN_GB)} گیگ)", "primary", a="cu", c=chat.id)])
         rows.append([_ub("🔙 بازگشت", a="home", c=chat.id)])
+        rows.append([_ub("✖️ بستن منو", "danger", a="close")])
         await _show(cb, f"🔐 ❖ <b>کانفیگ v2ray</b> ❖\n{LINE}\n"
                         + shop.card(f"💰 هر ۱ گیگ: <b>{shop.fa(shop.PRICE_PER_GB)} سکه</b>",
                                     f"🪙 موجودی تو: <b>{shop.fa(await _balance(session, chat.id, u.id))} سکه</b>")
