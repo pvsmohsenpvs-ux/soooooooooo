@@ -12,7 +12,7 @@ from aiogram.types import (CallbackQuery, InaccessibleMessage, InlineKeyboardBut
                            LinkPreviewOptions, Message)
 from sqlalchemy import func, select, update
 
-from app import ai, apifootball, extras, football, hafez, shop
+from app import ai, apifootball, extras, football, hafez, prices, shop
 from app import fa_football as fa
 from app import schedule as sched
 from app.coins import Wallet, get_wallet
@@ -81,7 +81,7 @@ def _arm(bot: Bot, chat_id: int, message_id: int, delay: int = MENU_IDLE) -> Non
 
 
 VIEWS = {"c_fb": "football", "c_t": "tests", "c_g": "games", "c_p": "profile", "c_r": "rules", "c_ttt": "ttt", "c_tb": "tttbot", "c_s": "sched", "c_px": "proxy",
-         "c_shop": "shop", "c_cfg": "shopcfg", "c_v2": "shopv2"}
+         "c_shop": "shop", "c_cfg": "shopcfg", "c_v2": "shopv2", "c_pr": "prices"}
 VIEW_TEXT = {
     "home": f"🤖 <b>دستیار هوشمند کلاس</b>\n{LINE}\nیکی از دسته‌ها را انتخاب کن 👇",
     "football": f"⚽ <b>فوتبال امروز</b>\n{LINE}\nکدوم بازی‌ها رو می‌خوای؟ 👇",
@@ -97,6 +97,7 @@ VIEW_TEXT = {
     "shopcfg": f"⚙️ <b>خرید کانفیگ</b>\n{LINE}\nنوع کانفیگ را انتخاب کن 👇",
     "shopv2": (f"🔐 <b>کانفیگ v2ray</b>\n{LINE}\n💰 هر ۱ گیگ کانفیگ <b>{shop.fa(shop.PRICE_PER_GB)} سکه</b> می‌باشد.\n\n"
                "حجم مورد نظر را انتخاب کن 👇"),
+    "prices": f"💰 <b>قیمت ارز</b>\n{LINE}\nکدوم قیمت رو می‌خوای؟ 👇",
     "profile": f"👤 <b>پروفایل و لیدربورد</b>\n{LINE}\nیکی را انتخاب کن 👇",
     "rules": f"📜 <b>قوانین و راهنما</b>\n{LINE}\nیکی را انتخاب کن 👇",
 }
@@ -111,6 +112,7 @@ STYLE = {"close": "danger",
          "coin": "primary", "c_ttt": "primary", "coins": "primary", "daily": "success",
          "ttt_u": "primary", "c_tb": "primary",
          "tb_e": "primary", "tb_n": "primary", "tb_h": "primary", "tb_i": "primary",
+         "c_pr": "primary", "pr_g": "primary", "pr_d": "success", "pr_f": "primary",
          "c_px": "primary", "tag": "primary", "c_shop": "primary", "c_cfg": "primary", "c_v2": "primary",
          "cb_c": "primary", "ord": "success", **{f"cb_{g}": "success" for g in shop.PACKS}, "px_h": "primary", "px_i": "primary", "px_s": "primary",
          "s_t": "success", "s_n": "primary", "s_w": "primary",
@@ -148,6 +150,8 @@ def menu_markup(uid: int, view: str = "home") -> InlineKeyboardMarkup:
     elif view == "shopv2":
         rows = [[b(f"📦 {shop.fa(g)} گیگ · {shop.fa(shop.price(g))} سکه", f"cb_{g}")] for g in shop.PACKS]
         rows.append([b(f"✏️ حجم دلخواه (حداقل {shop.fa(shop.MIN_GB)} گیگ)", "cb_c")])
+    elif view == "prices":
+        rows = [[b("🥇 قیمت طلا", "pr_g"), b("💵 قیمت دلار", "pr_d")], [b("🪙 ارزهای خارجی", "pr_f")]]
     elif view == "sched":
         rows = [[b("📅 امروز", "s_t"), b("🌅 فردا", "s_n")], [b("🗓 کل هفته", "s_w")]]
     elif view == "football":
@@ -159,7 +163,7 @@ def menu_markup(uid: int, view: str = "home") -> InlineKeyboardMarkup:
     else:
         return InlineKeyboardMarkup(inline_keyboard=[
             [b("🎮 تست‌ها", "c_t"), b("🎯 بازی‌ها", "c_g")],
-            [b("⚽ فوتبال امروز", "c_fb")],
+            [b("⚽ فوتبال امروز", "c_fb"), b("💰 قیمت ارز", "c_pr")],
             [b("👤 پروفایل و لیدربورد", "c_p")], [b("📜 قوانین و راهنما", "c_r")],
             [b("🔮 فال حافظ", "fal"), b("📅 برنامهٔ کلاسی", "c_s")],
             [b("🛡 پروکسی", "c_px"), b("🛍 فروشگاه ai", "c_shop")],
@@ -788,6 +792,13 @@ async def on_menu(cb: CallbackQuery, callback_data: AiMenu, bot: Bot, session, s
         if level and await ttt.challenge_bot(bot, session, cb, level):
             await _drop_menu(cb)
         return
+    if d.a in ("pr_g", "pr_d", "pr_f"):  # قیمت لحظه‌ای طلا / دلار / ارزهای دیجیتال
+        await cb.answer("⏳ در حال گرفتن قیمت...")
+        text = await {"pr_g": prices.gold_text, "pr_d": prices.dollar_text, "pr_f": prices.crypto_text}[d.a]()
+        sent = await bot.send_message(chat_id, f"👤 {mention(u.id, u.full_name)}\n\n{text}",
+                                      link_preview_options=LinkPreviewOptions(is_disabled=True))
+        asyncio.create_task(_delete_later(bot, chat_id, sent.message_id, 180))
+        return await _drop_menu(cb)
     who = mention(u.id, u.full_name)
     if d.a == "coin":  # از کاربر می‌پرسد شیر یا خط
         sent = await bot.send_message(
