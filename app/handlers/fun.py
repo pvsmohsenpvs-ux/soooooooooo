@@ -536,7 +536,7 @@ async def on_menu(cb: CallbackQuery, callback_data: AiMenu, bot: Bot, session, s
     if d.a.startswith("fm"):  # نتیجهٔ بازی فوتبال: برای همهٔ اعضا آزاد است
         if not d.a[2:].isdigit():
             return await cb.answer()
-        m = await football.match(int(d.a[2:]))
+        m = await (apifootball.foreign_match if apifootball.enabled() else football.match)(int(d.a[2:]))
         return await cb.answer(football.popup_text(m) if m else "⚠️ الان نتیجه رو نتونستم بگیرم؛ کمی بعد دوباره بزن.",
                                show_alert=True)
     if d.a not in ("close", "coin_h", "coin_t") and u.id != d.u:  # منو فقط برای کسی که صدا زده
@@ -653,10 +653,11 @@ async def on_menu(cb: CallbackQuery, callback_data: AiMenu, bot: Bot, session, s
                     rows += [mk(head, "nop")] + part
             head = "🇮🇷 <b>فوتبال ایران · بازی‌های امروز</b>"
         else:
-            if not football.enabled():
+            use_apf = apifootball.enabled()   # اگر کلید API-Football هست از همان (سریع‌تر)؛ وگرنه football-data
+            if not (use_apf or football.enabled()):
                 return await cb.answer("🌍 کلید سرویس فوتبال خارجی تنظیم نشده.", show_alert=True)
-            games = await football.today_matches()
-            tom = await football.tomorrow_matches()
+            games = await (apifootball.foreign_today if use_apf else football.today_matches)()
+            tom = await (apifootball.foreign_tomorrow if use_apf else football.tomorrow_matches)()
             if not (games or tom):
                 return await cb.answer("⚠️ الان به سرویس فوتبال وصل نشدم؛ کمی بعد دوباره امتحان کن." if games is None
                                        else "🌍 امروز و فردا بازی‌ای توی لیگ‌های پشتیبانی‌شده نیست.", show_alert=True)
@@ -795,9 +796,8 @@ async def on_menu(cb: CallbackQuery, callback_data: AiMenu, bot: Bot, session, s
     if d.a in ("pr_g", "pr_d", "pr_f"):  # قیمت لحظه‌ای طلا / دلار / ارزهای دیجیتال
         await cb.answer("⏳ در حال گرفتن قیمت...")
         text = await {"pr_g": prices.gold_text, "pr_d": prices.dollar_text, "pr_f": prices.crypto_text}[d.a]()
-        sent = await bot.send_message(chat_id, f"👤 {mention(u.id, u.full_name)}\n\n{text}",
-                                      link_preview_options=LinkPreviewOptions(is_disabled=True))
-        asyncio.create_task(_delete_later(bot, chat_id, sent.message_id, 180))
+        await bot.send_message(chat_id, f"👤 {mention(u.id, u.full_name)}\n\n{text}",
+                               link_preview_options=LinkPreviewOptions(is_disabled=True))
         return await _drop_menu(cb)
     who = mention(u.id, u.full_name)
     if d.a == "coin":  # از کاربر می‌پرسد شیر یا خط
