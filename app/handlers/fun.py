@@ -8,8 +8,8 @@ from datetime import datetime, timedelta
 
 from aiogram import Bot, Router
 from aiogram.exceptions import TelegramAPIError
-from aiogram.types import (CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOptions,
-                           Message)
+from aiogram.types import (CallbackQuery, InaccessibleMessage, InlineKeyboardButton, InlineKeyboardMarkup,
+                           LinkPreviewOptions, Message)
 from sqlalchemy import func, select, update
 
 from app import ai, apifootball, extras, football, hafez, shop
@@ -45,6 +45,8 @@ ID_RE = re.compile(r"^(?:\d{5,15}|@?[A-Za-z0-9_]{4,32})$")
 def _cool(key, seconds: int) -> bool:
     """True یعنی هنوز در انتظار است."""
     now = time.monotonic()
+    if len(_cooldown) > 5000:  # جلوگیری از رشد بی‌نهایت حافظه
+        _cooldown.clear()
     if now - _cooldown.get(key, 0) < seconds:
         return True
     _cooldown[key] = now
@@ -59,6 +61,7 @@ async def _delete_later(bot: Bot, chat_id: int, message_id: int, delay: int) -> 
 
 MENU_IDLE = 180          # ثانیه؛ اگر منو در این مدت عوض نشود، پیام ربات پاک می‌شود
 _menu_gen: dict = {}     # (chat, message) -> شمارندهٔ آخرین تغییر منو
+_last_menu: dict = {}    # (chat, user) -> شمارهٔ پیام آخرین منوی «ai» که برای این کاربر فرستاده شده
 
 
 def _arm(bot: Bot, chat_id: int, message_id: int, delay: int = MENU_IDLE) -> None:
@@ -218,10 +221,19 @@ async def maybe_trigger(m: Message, bot: Bot, session=None) -> bool:
     with suppress(TelegramAPIError):  # پیام خود کاربر پاک می‌شود و فقط ربات جواب می‌دهد
         await m.delete()
     if not question:
+        # اگر همین کاربر قبلاً «ai» نوشته بود، پیام قبلیِ ربات (منوی قابلیت‌ها) پاک می‌شود
+        mkey = (m.chat.id, u.id)
+        prev_id = _last_menu.pop(mkey, None)
+        if prev_id:
+            with suppress(TelegramAPIError):
+                await bot.delete_message(m.chat.id, prev_id)
         sent = await m.answer(
             f"🤖 <b>سلام {mention(u.id, u.full_name)}!</b>\n{LINE}\n"
             "من دستیار هوشمند کلاس هستم. یکی از دسته‌ها را انتخاب کن 👇",
             reply_markup=menu_markup(u.id))
+        if len(_last_menu) > 5000:
+            _last_menu.clear()
+        _last_menu[mkey] = sent.message_id
         # اگر منو تا ۳ دقیقه عوض نشود، پیام منو پاک می‌شود
         _arm(bot, m.chat.id, sent.message_id)
         return True
@@ -244,6 +256,8 @@ async def maybe_trigger(m: Message, bot: Bot, session=None) -> bool:
         await m.answer("⏳ یک‌کم صبر کن؛ هر ۱۵ ثانیه یک سؤال می‌شود.")
         return True
     day = (u.id, time.strftime("%Y-%m-%d"))
+    if len(_ai_daily) > 5000:
+        _ai_daily.clear()
     if _ai_daily.get(day, 0) >= DAILY_AI_LIMIT:
         await m.answer(f"📵 سقف امروزت ({DAILY_AI_LIMIT} سؤال) پر شده؛ فردا دوباره بپرس.")
         return True
@@ -502,6 +516,8 @@ async def _drop_menu(cb: CallbackQuery) -> None:
 @router.callback_query(AiMenu.filter())
 async def on_menu(cb: CallbackQuery, callback_data: AiMenu, bot: Bot, session, settings):
     d, u = callback_data, cb.from_user
+    if cb.message is None or isinstance(cb.message, InaccessibleMessage):  # پیام خیلی قدیمی/غیرقابل‌دسترس
+        return await cb.answer("⌛ این منو منقضی شده؛ دوباره ai بنویس.", show_alert=True)
     chat_id = cb.message.chat.id
 
     if d.a == "nop":  # عنوان بخش‌ها در لیست بازی‌ها؛ فقط برای نمایش است

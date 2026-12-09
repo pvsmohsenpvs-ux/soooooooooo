@@ -33,11 +33,11 @@ async def ask(question: str, system: str | None = None, max_tokens: int = 700):
     try:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=45)) as sess:
             async with sess.post(API_URL, json=payload, headers=headers) as r:
-                data = await r.json()
+                data = await r.json(content_type=None)
                 if r.status != 200:
                     log.warning("AI API error %s: %s", r.status, str(data)[:300])
                     return "ERR"
-                return "".join(b.get("text", "") for b in data.get("content", []) if b.get("type") == "text").strip() or "ERR"
+                return "".join(b.get("text", "") for b in (data.get("content") or []) if b.get("type") == "text").strip() or "ERR"
     except Exception as e:  # noqa: BLE001
         log.warning("AI request failed: %s", e)
         return "ERR"
