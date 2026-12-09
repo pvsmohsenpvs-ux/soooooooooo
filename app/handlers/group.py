@@ -13,9 +13,10 @@ from app.callbacks import Cap, CapOk
 from app.config import Settings
 from app.features import FLOOD_LIMIT, FLOOD_WINDOW, deep_link, is_sleeping, short_welcome, welcome_markup
 from app.handlers import fun
-from app.models import Chat
+from app.models import Chat, Member
 from app.services import STAFF_ROLES, audit, get_member, group_link, sync_admins, touch_member, upsert_chat
 from app.utils import esc, mention
+from sqlalchemy import delete
 
 router = Router()
 GROUP = {"group", "supergroup"}
@@ -191,6 +192,37 @@ async def on_captcha_ok(cb: CallbackQuery, callback_data: CapOk, bot: Bot, sessi
     await cb.answer("✅ تأیید شد!")
 
 
+# ---------- خروج از گروه: عضو از فهرست ربات حذف می‌شود (با برگشتن دوباره ثبت می‌شود) ----------
+FORGET_DELAY = 10   # ثانیه؛ تا اقدام‌های در حال انجام (مثل بن) کامل ذخیره شوند
+
+
+async def _forget_later(bot: Bot, chat_id: int, user_id: int) -> None:
+    await asyncio.sleep(FORGET_DELAY)
+    with suppress(TelegramAPIError):
+        cm = await bot.get_chat_member(chat_id, user_id)
+        if cm.status in ("member", "administrator", "creator", "restricted"):
+            return   # در همین فاصله برگشته
+    async with db.Session() as s:
+        # بن‌شده‌ها نگه داشته می‌شوند تا در «بن‌شده‌ها» بمانند
+        await s.execute(delete(Member).where(
+            Member.chat_id == chat_id, Member.user_id == user_id, Member.banned.is_(False)))
+        await s.commit()
+
+
+@router.message(F.left_chat_member)
+async def on_left(m: Message, bot: Bot):
+    u = m.left_chat_member
+    if not u.is_bot:
+        asyncio.create_task(_forget_later(bot, m.chat.id, u.id))
+
+
+@router.chat_member(F.chat.type.in_(GROUP), F.new_chat_member.status.in_({"left", "kicked"}))
+async def on_member_left(ev: ChatMemberUpdated, bot: Bot):
+    u = ev.new_chat_member.user
+    if not u.is_bot:
+        asyncio.create_task(_forget_later(bot, ev.chat.id, u.id))
+
+
 # ---------- ضد اسپم + ثبت فعالیت ----------
 @router.message(F.from_user, ~F.left_chat_member)
 async def on_message(m: Message, bot: Bot, session, settings: Settings):
@@ -228,5 +260,7 @@ async def on_message(m: Message, bot: Bot, session, settings: Settings):
             asyncio.create_task(_delete_later(bot, m.chat.id, note.message_id, 15))
         return
     if await fun.maybe_lookup(m, bot, session, settings.admin_ids):
+        return
+    if await fun.maybe_tag(m, bot, session):
         return
     await fun.maybe_trigger(m, bot, session)

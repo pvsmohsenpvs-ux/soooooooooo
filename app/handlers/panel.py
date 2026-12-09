@@ -19,6 +19,7 @@ from app.config import Settings
 from app.handlers import group as group_mod
 from app.features import (AI_GUIDE, SLEEP_TEXT, WAKE_TEXT, is_sleeping, next_wake, DEFAULT_RULES, announce_text, assignment_text, FLOOD_LIMIT, FLOOD_WINDOW, bd_markup, countdown_text, days_until_birthday,
                           fmt_bd, jtoday, parse_birthday, rules_text)
+from app.extras import PROXY_ICON, PROXY_OPS, Proxy, parse_proxies, proxy_label
 from app.models import Assignment, AuditLog, Birthday, Chat, ClassSlot, Countdown, Member
 from app.services import (STAFF_ROLES, audit, can_admin, can_manage, get_member, group_link, role_of,
                           staff_chats)
@@ -58,6 +59,7 @@ class Form(StatesGroup):
     title = State()
     reason = State()
     s_add = State()
+    px_add = State()
 
 
 # ---------- ابزارهای UI ----------
@@ -183,7 +185,8 @@ def group_view(chat: Chat, key: str):
             [btn("📅 برنامهٔ هفتگی", P, a="sch", c=cid)]]
     elif key == "set":
         title, rows = head("⚙️", "تنظیمات"), [
-            [btn("🛡 تنظیمات گروه", P, a="set", c=cid), btn("📂 گروه‌های من", a="chats")]]
+            [btn("🛡 تنظیمات گروه", P, a="set", c=cid), btn("📂 گروه‌های من", a="chats")],
+            [btn("🛡 پروکسی‌ها", P, a="px", c=cid)]]
     else:
         title, rows = head("👥", "اعضا و گزارش"), [
             [btn("👥 اعضا", P, a="members", c=cid), btn("📊 آمار", P, a="stats", c=cid)],
@@ -226,7 +229,7 @@ async def members_view(s, chat: Chat, page: int):
     rows_db = (await s.scalars(select(Member).where(Member.chat_id == chat.id)
                                .order_by(Member.messages.desc(), Member.id)
                                .offset(page * PAGE).limit(PAGE))).all()
-    rows = [[btn(f"{ROLE_ICON.get(m.role, '👤')} {(m.full_name or str(m.user_id))[:22]}  ·  💬 {m.messages}"
+    rows = [[btn(f"{ROLE_ICON.get(m.role, '👤')} {(m.title or m.full_name or str(m.user_id))[:22]}  ·  💬 {m.messages}"
                  + (f"  ⚠️ {m.warns}" if m.warns else ""),
                  a="mem", c=chat.id, u=m.user_id, p=page)] for m in rows_db]
     rows += [pager("members", chat.id, page, pages),
@@ -239,8 +242,8 @@ async def members_view(s, chat: Chat, page: int):
 
 def member_view(chat: Chat, t: Member, viewer_admin: bool, page: int, bd_text: str = "ثبت نشده"):
     uname = f"@{t.username}" if t.username else "—"
-    text = (f"<b>{ROLE_ICON.get(t.role, '👤')} {esc(t.full_name)}</b>{'   🚫 بن‌شده' if t.banned else ''}\n\n"
-            + card(f"🪪 شناسه: <code>{t.user_id}</code>", f"🔗 یوزرنیم: {esc(uname)}",
+    text = (f"<b>{ROLE_ICON.get(t.role, '👤')} {esc(t.title or t.full_name)}</b>{'   🚫 بن‌شده' if t.banned else ''}\n\n"
+            + card(f"👤 نام تلگرام: {esc(t.full_name)}", f"🪪 شناسه: <code>{t.user_id}</code>", f"🔗 یوزرنیم: {esc(uname)}",
                    f"🎭 نقش: {ROLE_NAME.get(t.role, t.role)}",
                    f"🏷 لقب: <b>{esc(t.title) if t.title else 'ندارد'}</b>")
             + "\n"
@@ -257,6 +260,7 @@ def member_view(chat: Chat, t: Member, viewer_admin: bool, page: int, bd_text: s
         [btn("🔊 رفع سکوت", G, a="unmute", **k)],
         [btn("🚫 بن", R, a="ban", **k), btn("♻️ رفع بن", G, a="unban", **k)],
         [btn("🎂 تولد", a="bd_m", **k), btn("🏷 لقب", a="ttl", **k)],
+        [btn("🗑 حذف کاربر از لیست", R, a="mdel", **k)],
     ]
     if viewer_admin:
         rows.append([btn(f"{ROLE_ICON[r]} {ROLE_NAME[r]}" + (" ✓" if t.role == r else ""),
@@ -938,6 +942,146 @@ async def reason_msg(m: Message, state: FSMContext, session, bot: Bot, settings:
             msg += "\n⚠️ اعلام در گروه انجام نشد."
     text, markup = await member_screen(session, chat, t, viewer_role == "teacher", data["page"])
     await m.answer(f"{msg}\n\n{text}", reply_markup=markup)
+
+
+# ---------- حذف کاربر از فهرست اعضا ----------
+@router.callback_query(Menu.filter(F.a == "mdel"))
+async def mdel_confirm(cb: CallbackQuery, callback_data: Menu, session, settings: Settings):
+    d = callback_data
+    t = await get_member(session, d.c, d.u)
+    if not t:
+        return await cb.answer("عضو پیدا نشد.", show_alert=True)
+    err = _target_error(t, cb.from_user.id, await role_of(session, d.c, cb.from_user.id, settings.admin_ids),
+                        settings.admin_ids)
+    if err:
+        return await cb.answer(err, show_alert=True)
+    await show(cb, f"<b>🗑 حذف کاربر از لیست</b>\n\nآیا مطمئنید «{esc(t.title or t.full_name)}» از فهرست اعضای ربات حذف شود؟\n"
+                   "💡 فقط از فهرست ربات پاک می‌شود و از گروه بیرون نمی‌رود؛ اگر دوباره پیام بدهد یا به گروه برگردد، دوباره ثبت می‌شود.",
+               kb([btn("✅ بله، حذف شود", R, a="mdel_ok", c=d.c, u=d.u, p=d.p)],
+                  [btn("↩️ انصراف", a="mem", c=d.c, u=d.u, p=d.p)]))
+    await cb.answer()
+
+
+@router.callback_query(Menu.filter(F.a == "mdel_ok"))
+async def mdel_do(cb: CallbackQuery, callback_data: Menu, session, settings: Settings):
+    d = callback_data
+    t = await get_member(session, d.c, d.u)
+    if t:
+        err = _target_error(t, cb.from_user.id, await role_of(session, d.c, cb.from_user.id, settings.admin_ids),
+                            settings.admin_ids)
+        if err:
+            return await cb.answer(err, show_alert=True)
+        await audit(session, d.c, cb.from_user.id, cb.from_user.full_name, "member_del", d.u)
+        await session.delete(t)
+        await session.flush()
+    text, markup = await members_view(session, await session.get(Chat, d.c), d.p)
+    await show(cb, text, markup)
+    await cb.answer("🗑 از لیست اعضا حذف شد.")
+
+
+# ---------- پروکسی‌ها (برای دکمهٔ «پروکسی» در منوی ai) ----------
+async def proxy_view(s, chat: Chat):
+    rows, lines = [], []
+    for k, name in PROXY_OPS.items():
+        n = await count(s, Proxy, Proxy.chat_id == chat.id, Proxy.operator == k)
+        lines.append(f"{PROXY_ICON[k]} {name}: <b>{n}</b> پروکسی")
+        rows.append([btn(f"{PROXY_ICON[k]} {name} ({n})", P, a="px_op", c=chat.id, v=k)])
+    rows.append([btn("🔙 تنظیمات", a="grp", c=chat.id, v="set")])
+    text = (f"{head('🛡', 'پروکسی‌ها')}\n💬 {esc(chat.title)}\n\n" + card(*lines)
+            + "\n👆 اپراتور را بزنید تا پروکسی‌هایش را ببینید، اضافه یا حذف کنید.\n"
+              "کاربران با دکمهٔ «پروکسی» در منوی ai همین‌ها را می‌گیرند.")
+    return text, kb(*rows)
+
+
+async def proxy_op_view(s, chat: Chat, op: str, page: int):
+    total = await count(s, Proxy, Proxy.chat_id == chat.id, Proxy.operator == op)
+    pages = max(1, -(-total // PAGE))
+    page = max(0, min(page, pages - 1))
+    items = (await s.scalars(select(Proxy).where(Proxy.chat_id == chat.id, Proxy.operator == op)
+                             .order_by(Proxy.id).offset(page * PAGE).limit(PAGE))).all()
+    rows = [[btn(f"🗑 {proxy_label(p.link)}", R, a="px_del", c=chat.id, u=p.id, v=op, p=page)] for p in items]
+    nav = []
+    if page > 0:
+        nav.append(btn("قبلی", a="px_op", c=chat.id, v=op, p=page - 1))
+    if page < pages - 1:
+        nav.append(btn("بعدی", a="px_op", c=chat.id, v=op, p=page + 1))
+    if nav:
+        rows.append(nav)
+    rows += [[btn("➕ افزودن پروکسی", G, a="px_add", c=chat.id, v=op)],
+             [btn("🔙 پروکسی‌ها", a="px", c=chat.id)]]
+    text = (f"{head(PROXY_ICON[op], 'پروکسی ' + PROXY_OPS[op])}\n💬 {esc(chat.title)}\n\n"
+            + card(f"ثبت‌شده: <b>{total}</b> پروکسی")
+            + ("\n👆 برای حذف هر پروکسی روی آن بزنید." if total else "\nهنوز پروکسی‌ای ثبت نشده."))
+    return text, kb(*rows)
+
+
+@router.callback_query(Menu.filter(F.a == "px"))
+async def px(cb: CallbackQuery, callback_data: Menu, session, state: FSMContext):
+    await state.clear()
+    text, markup = await proxy_view(session, await session.get(Chat, callback_data.c))
+    await show(cb, text, markup)
+    await cb.answer()
+
+
+@router.callback_query(Menu.filter(F.a == "px_op"))
+async def px_op(cb: CallbackQuery, callback_data: Menu, session, state: FSMContext):
+    await state.clear()
+    d = callback_data
+    if d.v not in PROXY_OPS:
+        return await cb.answer()
+    text, markup = await proxy_op_view(session, await session.get(Chat, d.c), d.v, d.p)
+    await show(cb, text, markup)
+    await cb.answer()
+
+
+@router.callback_query(Menu.filter(F.a == "px_del"))
+async def px_del(cb: CallbackQuery, callback_data: Menu, session):
+    d = callback_data
+    p = await session.get(Proxy, d.u)
+    if p and p.chat_id == d.c:
+        await session.delete(p)
+        await session.flush()
+    if d.v not in PROXY_OPS:
+        return await cb.answer()
+    text, markup = await proxy_op_view(session, await session.get(Chat, d.c), d.v, d.p)
+    await show(cb, text, markup)
+    await cb.answer("🗑 حذف شد.")
+
+
+@router.callback_query(Menu.filter(F.a == "px_add"))
+async def px_add(cb: CallbackQuery, callback_data: Menu, state: FSMContext):
+    d = callback_data
+    if d.v not in PROXY_OPS:
+        return await cb.answer()
+    await state.set_state(Form.px_add)
+    await state.update_data(chat_id=d.c, op=d.v)
+    await show(cb, f"<b>➕ افزودن پروکسی {PROXY_OPS[d.v]}</b>\n\n"
+                   "✍️ لینک پروکسی را بفرستید؛ چند لینک را هم می‌توانید با هر لینک در یک خط یکجا بفرستید.\n"
+                   "مثل: <code>https://t.me/proxy?server=1.2.3.4&amp;port=443&amp;secret=...</code> یا <code>tg://proxy?...</code> 👇",
+               kb([btn("❌ لغو", a="px_op", c=d.c, v=d.v)]))
+    await cb.answer()
+
+
+@router.message(Form.px_add, F.text)
+async def px_add_msg(m: Message, state: FSMContext, session, settings: Settings):
+    data = await state.get_data()
+    c, op = data["chat_id"], data["op"]
+    if not await can_manage(session, c, m.from_user.id, settings.admin_ids):
+        await state.clear()
+        return await m.answer("⛔ دسترسی ندارید.")
+    links = parse_proxies(m.text)
+    if not links:
+        return await m.answer("❌ لینک پروکسی معتبری پیدا نشد. باید server و port داشته باشد. دوباره بفرستید. لغو: /cancel")
+    old = set((await session.scalars(select(Proxy.link).where(Proxy.chat_id == c, Proxy.operator == op))).all())
+    new = [x for x in links if x not in old]
+    for x in new:
+        session.add(Proxy(chat_id=c, operator=op, link=x))
+    await session.flush()
+    await state.clear()
+    text, markup = await proxy_op_view(session, await session.get(Chat, c), op, 0)
+    dup = len(links) - len(new)
+    await m.answer(f"✅ {len(new)} پروکسی اضافه شد" + (f" ({dup} تکراری نادیده گرفته شد)" if dup else "") + "\n\n" + text,
+                   reply_markup=markup)
 
 
 # ---------- لقب (فقط مدیران) ----------

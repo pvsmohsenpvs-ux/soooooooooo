@@ -4,19 +4,21 @@ import random
 import re
 import time
 from contextlib import suppress
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from aiogram import Bot, Router
 from aiogram.exceptions import TelegramAPIError
-from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
-from sqlalchemy import func, select
+from aiogram.types import (CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOptions,
+                           Message)
+from sqlalchemy import func, select, update
 
-from app import ai, apifootball, football, hafez
+from app import ai, apifootball, extras, football, hafez
 from app import fa_football as fa
 from app import schedule as sched
-from app.coins import get_wallet
+from app.coins import Wallet, get_wallet
 from app.callbacks import AiMenu
 from app.handlers import iran, ttt
+from app.extras import Proxy, TagSwap
 from app.models import IranMatch
 from app.models import Birthday, Chat, ClassSlot, Member
 from app.features import AI_GUIDE, fmt_bd, is_sleeping, rules_text
@@ -33,6 +35,7 @@ _cooldown: dict = {}
 _ai_daily: dict = {}
 _fal_daily: dict = {}   # (user, تاریخ تهران) -> تعداد فال امروز
 _lookup: dict = {}   # (chat, user) -> زمان انقضای انتظار برای آیدی «لقب و نقش»
+_tagwait: dict = {}  # (chat, user) -> زمان انقضای انتظار برای متن تگ جدید
 ID_RE = re.compile(r"^(?:\d{5,15}|@?[A-Za-z0-9_]{4,32})$")
 
 
@@ -71,7 +74,7 @@ def _arm(bot: Bot, chat_id: int, message_id: int, delay: int = MENU_IDLE) -> Non
     asyncio.create_task(_later())
 
 
-VIEWS = {"c_fb": "football", "c_t": "tests", "c_g": "games", "c_p": "profile", "c_r": "rules", "c_ttt": "ttt", "c_tb": "tttbot", "c_s": "sched"}
+VIEWS = {"c_fb": "football", "c_t": "tests", "c_g": "games", "c_p": "profile", "c_r": "rules", "c_ttt": "ttt", "c_tb": "tttbot", "c_s": "sched", "c_px": "proxy"}
 VIEW_TEXT = {
     "home": f"🤖 <b>دستیار هوشمند کلاس</b>\n{LINE}\nیکی از دسته‌ها را انتخاب کن 👇",
     "football": f"⚽ <b>فوتبال امروز</b>\n{LINE}\nکدوم بازی‌ها رو می‌خوای؟ 👇",
@@ -81,6 +84,7 @@ VIEW_TEXT = {
     "tttbot": f"🤖 <b>بازی با ربات</b>\n{LINE}\nسطح ربات را انتخاب کن 👇\n\n"
               "😌 راحت: ربات تصادفی بازی می‌کند\n🙂 نرمال: برد و بلاک را بلد است\n"
               "😈 سخت: بی‌نقص؛ نمی‌شود بردش\n🇮🇷 ایران مود: بی‌نقص و گاهی دوتا حرکت می‌زند!",
+    "proxy": f"🛡 <b>پروکسی</b>\n{LINE}\nاپراتور خودت را انتخاب کن 👇",
     "sched": f"📅 <b>برنامهٔ کلاسی</b>\n{LINE}\nکدوم رو می‌خوای؟ 👇",
     "profile": f"👤 <b>پروفایل و لیدربورد</b>\n{LINE}\nیکی را انتخاب کن 👇",
     "rules": f"📜 <b>قوانین و راهنما</b>\n{LINE}\nیکی را انتخاب کن 👇",
@@ -91,11 +95,12 @@ VIEW_TEXT = {
 STYLE = {"close": "danger",
          "c_t": "primary", "c_g": "primary", "c_p": "primary", "c_r": "primary",
          "c_fb": "success", "fal": "success", "c_s": "success",
-         "fbf": "primary", "fbi": "success",
-         "iq": "success", "gay": "primary", "fem": "primary",
-         "coin": "primary", "c_ttt": "primary", "coins": "primary",
-         "ttt_u": "primary", "c_tb": "success",
-         "tb_e": "success", "tb_n": "primary", "tb_h": "danger", "tb_i": "success",
+         "fbf": "primary", "fbi": "primary",
+         "iq": "primary", "gay": "primary", "fem": "primary",
+         "coin": "primary", "c_ttt": "primary", "coins": "primary", "daily": "success",
+         "ttt_u": "primary", "c_tb": "primary",
+         "tb_e": "primary", "tb_n": "primary", "tb_h": "primary", "tb_i": "primary",
+         "c_px": "primary", "tag": "primary", "px_h": "primary", "px_i": "primary", "px_s": "primary",
          "s_t": "success", "s_n": "primary", "s_w": "primary",
          "me": "primary", "board": "primary", "roles": "primary",
          "rules": "primary", "help": "primary", "bans": "danger"}
@@ -115,11 +120,14 @@ def menu_markup(uid: int, view: str = "home") -> InlineKeyboardMarkup:
     if view == "tests":
         rows = [[b("💅 تست فمبوی بودن", "fem"), b("🌈 تست گی بودن", "gay")], [b("🧠 تست IQ", "iq")]]
     elif view == "games":
-        rows = [[b("🪙 شیر یا خط", "coin"), b("⭕ بازی دوز", "c_ttt")], [b("🏆 نفرات برتر سکه", "coins")]]
+        rows = [[b("🪙 شیر یا خط", "coin"), b("⭕ بازی دوز", "c_ttt")],
+                [b("🏆 نفرات برتر سکه", "coins"), b("🎁 سکه روزانه", "daily")]]
     elif view == "ttt":
         rows = [[b("👥 بازی با کاربر", "ttt_u"), b("🤖 بازی با ربات", "c_tb")]]
     elif view == "tttbot":
         rows = [[b("😌 راحت", "tb_e"), b("🙂 نرمال", "tb_n")], [b("😈 سخت", "tb_h"), b("🇮🇷 ایران مود", "tb_i")]]
+    elif view == "proxy":
+        rows = [[b("📱 همراه اول", "px_h"), b("📶 ایرانسل", "px_i"), b("🌐 شاتل", "px_s")]]
     elif view == "sched":
         rows = [[b("📅 امروز", "s_t"), b("🌅 فردا", "s_n")], [b("🗓 کل هفته", "s_w")]]
     elif view == "football":
@@ -134,9 +142,10 @@ def menu_markup(uid: int, view: str = "home") -> InlineKeyboardMarkup:
             [b("⚽ فوتبال امروز", "c_fb")],
             [b("👤 پروفایل و لیدربورد", "c_p")], [b("📜 قوانین و راهنما", "c_r")],
             [b("🔮 فال حافظ", "fal"), b("📅 برنامهٔ کلاسی", "c_s")],
+            [b("🛡 پروکسی", "c_px"), b("🏷 تعویض تگ با سکه", "tag")],
             [b("✖️ بستن منو", "close")]])
     back = {"ttt": "c_g", "tttbot": "c_ttt"}.get(view, "home")  # بازگشت به یک مرحله قبل
-    rows.append([b("🔙 بازگشت", back), b("✖️ بستن منو", "close")])
+    rows.append([_btn("🔙 بازگشت", AiMenu(u=uid, a=back).pack()), b("✖️ بستن منو", "close")])  # بازگشت: بی‌رنگ
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -351,6 +360,50 @@ async def maybe_lookup(m: Message, bot: Bot, session, admin_ids) -> bool:
     return True
 
 
+async def maybe_tag(m: Message, bot: Bot, session) -> bool:
+    """بعد از زدن «تعویض تگ با سکه»: پیام بعدیِ همان کاربر متن تگ جدید است. True یعنی مصرف شد."""
+    key = (m.chat.id, m.from_user.id)
+    exp = _tagwait.get(key)
+    if exp is None:
+        return False
+    text = (m.text or "").strip()
+    if not text:
+        return False
+    if time.monotonic() > exp or AI_RE.match(text):
+        _tagwait.pop(key, None)
+        return False
+    if len(text) > extras.TAG_MAX_LEN:
+        note = await m.reply(f"❌ تگ حداکثر {extras.TAG_MAX_LEN} حرف می‌تواند باشد؛ کوتاه‌تر بفرست.")
+        asyncio.create_task(_delete_later(bot, m.chat.id, note.message_id, 20))
+        return True
+    _tagwait.pop(key, None)
+    u = m.from_user
+    wallet = await get_wallet(session, m.chat.id, u.id)
+    if wallet.coins < extras.TAG_COST:
+        note = await m.reply(f"🪙 سکه‌ات کافی نیست؛ برای تعویض تگ {extras.TAG_COST} سکه لازمه (موجودی: {wallet.coins}).")
+        asyncio.create_task(_delete_later(bot, m.chat.id, note.message_id, 20))
+        return True
+    old = None
+    with suppress(TelegramAPIError):
+        old = await extras.current_tag(bot, m.chat.id, u.id)
+    try:
+        await extras.set_tag(bot, m.chat.id, u.id, text)
+    except TelegramAPIError as e:
+        note = await m.reply(f"❌ نتونستم تگ رو عوض کنم و سکه‌ای کم نشد.\n({esc(e.message)[:150]})\n"
+                             "💡 ربات باید ادمین گروه باشه و دسترسی «مدیریت تگ‌ها» داشته باشه.")
+        asyncio.create_task(_delete_later(bot, m.chat.id, note.message_id, 30))
+        return True
+    wallet.coins -= extras.TAG_COST
+    session.add(TagSwap(chat_id=m.chat.id, user_id=u.id, old_tag=old, new_tag=text,
+                        expires_at=utcnow() + timedelta(days=extras.TAG_DAYS)))
+    with suppress(TelegramAPIError):
+        await m.delete()
+    note = await m.answer(f"🏷 {mention(u.id, u.full_name)} تگ تلگرامت به «<b>{esc(text)}</b>» تغییر کرد و "
+                          f"{extras.TAG_DAYS} روز می‌مونه ✅\n🪙 {extras.TAG_COST} سکه کم شد؛ موجودی: <b>{wallet.coins}</b>")
+    asyncio.create_task(_delete_later(bot, m.chat.id, note.message_id, 60))
+    return True
+
+
 async def _drop_menu(cb: CallbackQuery) -> None:
     """بعد از انتخاب یکی از قابلیت‌ها، پیام منو پاک می‌شود."""
     with suppress(TelegramAPIError):
@@ -452,6 +505,18 @@ async def on_menu(cb: CallbackQuery, callback_data: AiMenu, bot: Bot, session, s
     if d.a == "coins":  # نفرات برتر سکه (پاپ‌آپ)
         _arm(bot, chat_id, cb.message.message_id)
         return await cb.answer(await ttt.coins_alert(session, chat_id, u), show_alert=True)
+    if d.a == "daily":  # سکهٔ روزانه: هر کاربر روزی یک بار (روز به وقت تهران)
+        _arm(bot, chat_id, cb.message.message_id)
+        await get_wallet(session, chat_id, u.id)
+        today = datetime.now(TZ).date().isoformat()
+        res = await session.execute(update(Wallet).where(
+            Wallet.chat_id == chat_id, Wallet.user_id == u.id,
+            (Wallet.last_daily.is_(None)) | (Wallet.last_daily != today)
+        ).values(last_daily=today, coins=Wallet.coins + extras.DAILY_REWARD))
+        if not res.rowcount:
+            return await cb.answer("🎁 سکهٔ امروزت رو قبلاً گرفتی؛ فردا دوباره بیا!", show_alert=True)
+        coins = await session.scalar(select(Wallet.coins).where(Wallet.chat_id == chat_id, Wallet.user_id == u.id))
+        return await cb.answer(f"🎁 {extras.DAILY_REWARD} سکه جایزهٔ روزانه گرفتی!\n🪙 موجودی: {coins}", show_alert=True)
 
     if d.a in ("rules", "bans", "help"):  # نمایش برای همهٔ گروه؛ محدودیت زمانی برای جلوگیری از شلوغی
         if _cool((d.a, chat_id), 20):
@@ -505,6 +570,40 @@ async def on_menu(cb: CallbackQuery, callback_data: AiMenu, bot: Bot, session, s
         _lookup[(chat_id, u.id)] = time.monotonic() + 120
         sent = await bot.send_message(
             chat_id, f"🔎 {mention(u.id, u.full_name)} آیدی عددی یا @یوزرنیم کسی که می‌خوای لقب و نقشش رو ببینی بفرست 👇")
+        asyncio.create_task(_delete_later(bot, chat_id, sent.message_id, 120))
+        await cb.answer()
+        return await _drop_menu(cb)
+    if d.a in ("px_h", "px_i", "px_s"):  # پروکسی اپراتور انتخابی؛ پروکسی‌ها از پنل ادمین بارگذاری می‌شوند
+        op = d.a[3:]
+        rows = (await session.scalars(select(Proxy).where(Proxy.chat_id == chat_id, Proxy.operator == op))).all()
+        if not rows:
+            return await cb.answer(f"🛡 هنوز پروکسی {extras.PROXY_OPS[op]} ثبت نشده؛ به ادمین بگو از پنل اضافه کنه.",
+                                   show_alert=True)
+        pick = random.sample(list(rows), min(extras.PROXY_SHOWN, len(rows)))
+        lines = "\n".join(f'{i}. <a href="{esc(p.link)}">🔗 پروکسی {i} — بزن تا وصل بشه</a>'
+                          for i, p in enumerate(pick, 1))
+        sent = await bot.send_message(
+            chat_id, f"{extras.PROXY_ICON[op]} <b>پروکسی {extras.PROXY_OPS[op]}</b>\n{LINE}\n"
+                     f"👤 {mention(u.id, u.full_name)}\n\n{lines}\n\n"
+                     "اگه یکی وصل نشد، بعدی رو امتحان کن 😉",
+            link_preview_options=LinkPreviewOptions(is_disabled=True))
+        asyncio.create_task(_delete_later(bot, chat_id, sent.message_id, 600))
+        await cb.answer()
+        return await _drop_menu(cb)
+    if d.a == "tag":  # تعویض تگ تلگرام با سکه
+        wallet = await get_wallet(session, chat_id, u.id)
+        active = await session.scalar(select(TagSwap).where(
+            TagSwap.chat_id == chat_id, TagSwap.user_id == u.id, TagSwap.done.is_(False)))
+        if active:
+            return await cb.answer(f"🏷 تگ قبلیت هنوز فعاله؛ {fmt_left(active.expires_at - utcnow())} دیگه برمی‌گرده.",
+                                   show_alert=True)
+        if wallet.coins < extras.TAG_COST:
+            return await cb.answer(f"🪙 سکه‌ات کافی نیست؛ تعویض تگ {extras.TAG_COST} سکه لازم داره (موجودی: {wallet.coins}).",
+                                   show_alert=True)
+        _tagwait[(chat_id, u.id)] = time.monotonic() + 120
+        sent = await bot.send_message(
+            chat_id, f"🏷 {mention(u.id, u.full_name)} متن تگ جدیدت رو بفرست (حداکثر {extras.TAG_MAX_LEN} حرف) 👇\n"
+                     f"🪙 {extras.TAG_COST} سکه کم می‌شه و تگ {extras.TAG_DAYS} روز می‌مونه؛ بعدش تگ قبلیت برمی‌گرده.")
         asyncio.create_task(_delete_later(bot, chat_id, sent.message_id, 120))
         await cb.answer()
         return await _drop_menu(cb)

@@ -24,6 +24,7 @@ class Wallet(Base):
     chat_id: Mapped[int] = mapped_column(BigInteger, index=True)
     user_id: Mapped[int] = mapped_column(BigInteger, index=True)
     coins: Mapped[int] = mapped_column(Integer, default=START_COINS)
+    last_daily: Mapped[str | None] = mapped_column(String(10), nullable=True)   # تاریخ آخرین سکهٔ روزانه (وقت تهران)
 
 
 class CoinMonth(Base):

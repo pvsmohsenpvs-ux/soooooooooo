@@ -17,6 +17,7 @@ EXTRA_COLUMNS = [
     ("ttt_games", "bot_level", "VARCHAR(8)"),
     ("chats", "sleep_until", "TIMESTAMP"),
     ("class_slots", "alt", "INTEGER DEFAULT 0"),
+    ("wallets", "last_daily", "VARCHAR(10)"),
 ]
 
 
