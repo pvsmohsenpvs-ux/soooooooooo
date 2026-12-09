@@ -106,13 +106,13 @@ VIEW_TEXT = {
 # رنگ دکمه‌ها (Bot API 9.4+): primary آبی، success سبز، danger قرمز؛ در نسخه‌های قدیمی تلگرام نادیده گرفته می‌شود
 STYLE = {"close": "danger",
          "c_t": "primary", "c_g": "primary", "c_p": "primary", "c_r": "primary",
-         "c_fb": "success", "fal": "success", "c_s": "success",
+         "c_fb": "success", "fal": "primary", "c_s": "success",
          "fbf": "primary", "fbi": "primary",
          "iq": "primary", "gay": "primary", "fem": "primary",
          "coin": "primary", "c_ttt": "primary", "coins": "primary", "daily": "success",
          "ttt_u": "primary", "c_tb": "primary",
          "tb_e": "primary", "tb_n": "primary", "tb_h": "primary", "tb_i": "primary",
-         "c_pr": "primary", "pr_g": "primary", "pr_d": "success", "pr_f": "primary",
+         "c_pr": "primary", "pr_g": "primary", "pr_d": "primary", "pr_f": "primary",
          "c_px": "primary", "tag": "primary", "c_shop": "primary", "c_cfg": "primary", "c_v2": "primary",
          "cb_c": "primary", "ord": "success", **{f"cb_{g}": "success" for g in shop.PACKS}, "px_h": "primary", "px_i": "primary", "px_s": "primary",
          "s_t": "success", "s_n": "primary", "s_w": "primary",
@@ -162,11 +162,11 @@ def menu_markup(uid: int, view: str = "home") -> InlineKeyboardMarkup:
         rows = [[b("📜 قوانین", "rules"), b("📖 راهنما", "help")], [b("🚫 بن‌شده و سکوت‌شده", "bans")]]
     else:
         return InlineKeyboardMarkup(inline_keyboard=[
-            [b("🎮 تست‌ها", "c_t"), b("🎯 بازی‌ها", "c_g")],
-            [b("⚽ فوتبال امروز", "c_fb"), b("💰 قیمت ارز", "c_pr")],
+            [b("📅 برنامهٔ کلاسی", "c_s"), b("⚽ فوتبال امروز", "c_fb")],
+            [b("🎯 بازی‌ها", "c_g"), b("🎮 تست‌ها", "c_t")],
+            [b("💰 قیمت ارز", "c_pr"), b("🛡 پروکسی", "c_px")],
+            [b("🔮 فال حافظ", "fal"), b("🛍 فروشگاه AI", "c_shop")],
             [b("👤 پروفایل و لیدربورد", "c_p")], [b("📜 قوانین و راهنما", "c_r")],
-            [b("🔮 فال حافظ", "fal"), b("📅 برنامهٔ کلاسی", "c_s")],
-            [b("🛡 پروکسی", "c_px"), b("🛍 فروشگاه ai", "c_shop")],
             [b("✖️ بستن منو", "close")]])
     back = {"ttt": "c_g", "tttbot": "c_ttt", "shopcfg": "c_shop", "shopv2": "c_cfg"}.get(view, "home")  # بازگشت به یک مرحله قبل
     rows.append([_btn("🔙 بازگشت", AiMenu(u=uid, a=back).pack()), b("✖️ بستن منو", "close")])  # بازگشت: بی‌رنگ

@@ -2,7 +2,8 @@
 
 منابع (رایگان و بدون کلید):
   • طلا و دلار: tgju.org  (قیمت‌ها به ریال می‌آیند و به تومان تبدیل می‌شوند)
-  • ارزهای دیجیتال: نوبیتکس (بازار ریالی؛ قیمت لحظه‌ای به تومان)
+  • ارزهای دیجیتال: CoinGecko (قیمت دلاری، از هر سرور خارجی قابل دریافت) × نرخ دلار به تومان
+    و اگر CoinGecko جواب نداد، بازار ریالی نوبیتکس
 اگر tgju در دسترس نبود، قیمت دلار از جفت‌ارز تتر/تومان نوبیتکس گرفته می‌شود.
 نتیجه‌ها ۴۵ ثانیه کش می‌شوند تا به منابع فشار نیاید.
 """
@@ -18,6 +19,7 @@ log = logging.getLogger(__name__)
 
 TGJU_URL = "https://call1.tgju.org/ajax.json"
 NOBITEX_URL = "https://api.nobitex.ir/market/stats"
+COINGECKO_URL = "https://api.coingecko.com/api/v3/simple/price"
 TTL = 45
 _cache: dict = {}
 
@@ -25,11 +27,23 @@ _cache: dict = {}
 CRYPTOS = [("btc", "بیت‌کوین"), ("eth", "اتریوم"), ("usdt", "تتر"), ("bnb", "بایننس کوین"),
            ("xrp", "ریپل"), ("sol", "سولانا"), ("ada", "کاردانو"), ("doge", "دوج‌کوین"),
            ("trx", "ترون"), ("ltc", "لایت‌کوین")]
+GECKO_ID = {"btc": "bitcoin", "eth": "ethereum", "usdt": "tether", "bnb": "binancecoin", "xrp": "ripple",
+            "sol": "solana", "ada": "cardano", "doge": "dogecoin", "trx": "tron", "ltc": "litecoin"}
 
 # کلیدهای tgju برای بخش طلا: (کلید، عنوان)
 GOLD_ITEMS = [("geram18", "🥇 طلای ۱۸ عیار (هر گرم)"), ("mesghal", "⚖️ مثقال طلا"),
               ("sekee", "🪙 سکه امامی"), ("sekeb", "🪙 سکه بهار آزادی"),
               ("nim", "🪙 نیم‌سکه"), ("rob", "🪙 ربع‌سکه")]
+
+
+def _card(title: str, value: str, unit: str = "تومان", change=None, extra: str = "") -> str:
+    """یک ردیف قیمت با ظاهر مرتب: عنوان پررنگ و قیمت زیرش."""
+    return f"{title}\n   ◂ 💰 <b>{value}</b> {unit}{extra}{_arrow(change)}"
+
+
+def _frame(head: str, body: str, foot: str) -> str:
+    """قالب مشترک پیام‌های قیمت: سربرگ، خط، محتوا، پانویس."""
+    return f"✨ {head} ✨\n{LINE}\n\n{body}\n\n{LINE}\n{foot}"
 
 
 async def _get_json(url: str, params: dict | None = None):
@@ -130,13 +144,14 @@ async def gold_text() -> str:
     for key, title in GOLD_ITEMS:
         rial, dp = _p(cur, key)
         if rial:
-            lines.append(f"{title}\n   💰 {money(rial / 10)} تومان{_arrow(dp)}")
+            lines.append(_card(f"<b>{title}</b>", money(rial / 10), change=dp))
     ons, ons_dp = _p(cur, "ons")
     if ons:
-        lines.append(f"🌍 انس جهانی طلا\n   💵 {money(ons)} دلار{_arrow(ons_dp)}")
+        lines.append(_card("🌍 <b>انس جهانی طلا</b>", money(ons), "دلار", ons_dp))
     if not lines:
         return "⚠️ الان نتونستم قیمت طلا رو بگیرم؛ کمی بعد دوباره بزن."
-    return f"🥇 <b>قیمت لحظه‌ای طلا</b>\n{LINE}\n" + "\n\n".join(lines) + "\n\n🕐 منبع: tgju.org"
+    return _frame("🥇 <b>قیمت لحظه‌ای طلا</b>", "\n\n".join(lines),
+                  "🟢 افزایش · 🔴 کاهش\n🕐 <i>بروزرسانی لحظه‌ای · منبع: tgju.org</i>")
 
 
 async def dollar_text() -> str:
@@ -151,27 +166,50 @@ async def dollar_text() -> str:
         dp = None
     if rate is None:
         return "⚠️ الان نتونستم قیمت دلار رو بگیرم؛ کمی بعد دوباره بزن."
-    lines = [f"💵 دلار آمریکا\n   💰 {money(rate)} تومان{_arrow(dp)}"]
+    lines = [_card("💵 <b>دلار آمریکا</b>", money(rate), change=dp)]
     if cur:
         for key, title, unit in (("price_eur", "💶 یورو", ""), ("price_gbp", "💷 پوند", ""),
                                  ("price_aed", "🇦🇪 درهم امارات", "")):
             rial, d2 = _p(cur, key)
             if rial:
-                lines.append(f"{title}\n   💰 {money(rial / 10)} تومان{_arrow(d2)}")
-    return f"💵 <b>قیمت لحظه‌ای دلار</b>\n{LINE}\n" + "\n\n".join(lines) + "\n\n🕐 منبع: tgju.org"
+                lines.append(_card(f"<b>{title}</b>", money(rial / 10), change=d2))
+    return _frame("💵 <b>قیمت لحظه‌ای دلار و ارز</b>", "\n\n".join(lines),
+                  "🟢 افزایش · 🔴 کاهش\n🕐 <i>بروزرسانی لحظه‌ای · منبع: tgju.org</i>")
+
+
+async def _gecko():
+    async def fetch():
+        data = await _get_json(COINGECKO_URL, {"ids": ",".join(GECKO_ID.values()), "vs_currencies": "usd",
+                                               "include_24hr_change": "true"})
+        return data if isinstance(data, dict) and data else None
+    return await _cached("gecko", fetch)
+
+
+def _row(i, sym, name, toman, change, usd=None) -> str:
+    extra = f" · {fa(f'{usd:,.2f}' if usd >= 1 else f'{usd:.4f}')}$" if usd else ""
+    return _card(f"🔸 <b>{name}</b> <code>{sym.upper()}</code>", money(toman), change=change, extra=extra)
 
 
 async def crypto_text() -> str:
-    st = await _nobitex([s for s, _ in CRYPTOS])
-    if not st:
-        return "⚠️ الان نتونستم قیمت ارزهای دیجیتال رو بگیرم؛ کمی بعد دوباره بزن."
-    lines = []
-    for i, (sym, name) in enumerate(CRYPTOS, 1):
-        item = st.get(f"{sym}-rls")
-        rial = _num(item.get("latest")) if isinstance(item, dict) else None
-        if rial:
-            lines.append(f"{fa(i)}. <b>{name}</b> ({sym.upper()})\n   💰 {money(rial / 10)} تومان{_arrow(item.get('dayChange'))}")
+    fail = "⚠️ الان نتونستم قیمت ارزهای دیجیتال رو بگیرم؛ کمی بعد دوباره بزن."
+    lines, source = [], ""
+    rate, gecko = await dollar_toman(), await _gecko()
+    if rate and gecko:  # منبع اصلی: قیمت دلاری × نرخ دلار
+        for i, (sym, name) in enumerate(CRYPTOS, 1):
+            item = gecko.get(GECKO_ID[sym])
+            usd = _num(item.get("usd")) if isinstance(item, dict) else None
+            if usd:
+                lines.append(_row(i, sym, name, usd * rate, item.get("usd_24h_change"), usd))
+        source = "📊 قیمت جهانی: CoinGecko × نرخ دلار بازار"
+    if not lines:  # پشتیبان: بازار ریالی نوبیتکس
+        st = await _nobitex([s for s, _ in CRYPTOS])
+        for i, (sym, name) in enumerate(CRYPTOS, 1):
+            item = (st or {}).get(f"{sym}-rls")
+            rial = _num(item.get("latest")) if isinstance(item, dict) else None
+            if rial:
+                lines.append(_row(i, sym, name, rial / 10, item.get("dayChange")))
+        source = "📊 منبع: نوبیتکس"
     if not lines:
-        return "⚠️ الان نتونستم قیمت ارزهای دیجیتال رو بگیرم؛ کمی بعد دوباره بزن."
-    return (f"🪙 <b>قیمت لحظه‌ای ارزهای دیجیتال</b>\n{LINE}\n" + "\n\n".join(lines)
-            + "\n\n🕐 قیمت‌ها به تومان و لحظه‌ای؛ درصد = تغییر ۲۴ ساعت\n📊 منبع: نوبیتکس")
+        return fail
+    return _frame("🪙 <b>قیمت لحظه‌ای ارزهای دیجیتال</b>", "\n\n".join(lines),
+                  f"🟢 افزایش · 🔴 کاهش (تغییر ۲۴ ساعته)\n🕐 <i>قیمت‌ها به تومان و لحظه‌ای</i>\n{source}")
