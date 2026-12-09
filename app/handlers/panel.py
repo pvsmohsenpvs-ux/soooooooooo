@@ -152,7 +152,7 @@ def main_keyboard(is_staff: bool) -> ReplyKeyboardMarkup:
     """دکمه‌های همیشگی زیر کادر نوشتن پیام"""
     rows = ([[KeyboardButton(text=PANEL_BTN, style=P), KeyboardButton(text=ADD_BTN, style=G)]]
             if is_staff else [[KeyboardButton(text=shop.SHOP_BTN, style=P), KeyboardButton(text=shop.ORDERS_BTN, style=G)],
-                              [KeyboardButton(text=COINS_BTN, style=P), KeyboardButton(text=MYBD_BTN)],
+                              [KeyboardButton(text=COINS_BTN), KeyboardButton(text=MYBD_BTN)],
                               [KeyboardButton(text=RULES_BTN), KeyboardButton(text=HELP_BTN)]])
     return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True, is_persistent=True,
                                input_field_placeholder="از دکمه‌های پایین استفاده کنید")
@@ -609,7 +609,10 @@ async def btn_coins(m: Message, session, state: FSMContext):
         Wallet.user_id == m.from_user.id, Wallet.chat_id.in_([c.id for c in chats])))).all()}
     lines = "\n".join(f"💬 {esc(c.title or c.id)} — <b>{rows.get(c.id, START_COINS)}</b> 🪙" for c in chats)
     await m.answer(f"🪙 ❖ <b>کیف پول من</b> ❖\n{LINE}\n{card(lines)}\n"
-                   f"🎮 ورود به هر بازی دوز {ENTRY_FEE} سکه است و برنده {PRIZE} سکه می‌گیرد.\n"
+                   "🎮 شما می‌توانید در بازی دوز شرکت کنید و برای شرکت در بازی یک سکه از شما گرفته می‌شود. "
+                   "در صورت بردن، سکهٔ داده‌شده برای بازی برگردانده می‌شود و ۱ سکهٔ دیگر هم می‌گیرید؛ "
+                   "اگر ببازید یک سکه از شما کم می‌شود و پس داده نمی‌شود؛ و اگر مساوی شوید سکه‌ها پس داده می‌شوند.\n"
+                   "🎁 علاوه بر این، می‌توانید سکهٔ روزانه را هم در بخش «بازی‌ها» دریافت کنید.\n"
                    "🛍 سکه‌هات را در فروشگاه خرج کن 👇",
                    reply_markup=kb([InlineKeyboardButton(text="🛍 رفتن به فروشگاه", style=G,
                                                          callback_data=shop.ShopU(a="shop").pack())]))

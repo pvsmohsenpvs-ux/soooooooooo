@@ -169,7 +169,7 @@ def orders_text(orders: list) -> str:
     cards = "\n".join(f"🔐 <b>{esc(o.name) or '—'}</b> · #{fa(o.id)}\n"
                        + card(f"📦 {fa(o.gb)} گیگ · 🪙 {fa(o.coins)} سکه", f"🕒 {jfmt(o.created_at)}",
                               f"📍 {status_label(o)}") for o in orders)
-    return head + cards + "\n🟡 در انتظار بررسی · 🔵 در حال آماده‌سازی · 🟢 تحویل‌شده"
+    return head + cards
 
 
 async def orders_brief(session, user_id: int) -> str:
