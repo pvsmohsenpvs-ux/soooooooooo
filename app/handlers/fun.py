@@ -124,7 +124,7 @@ def _day_icon() -> str:
     """عدد روزِ امروز (شمسی، وقت تهران) با ایموجی‌های بزرگ و واضح (مثل 1️⃣8️⃣)؛ جای ایموجی 📅 که عددش ثابت است."""
     import jdatetime
     n = jdatetime.date.fromgregorian(date=datetime.now(TZ).date()).day
-    return "".join(f"{c}\ufe0f\u20e3" for c in str(n))
+    return "\u2066" + "".join(f"{c}\ufe0f\u20e3" for c in str(n)) + "\u2069"   # جداکنندهٔ چپ‌به‌راست: 19 برعکس (91) نمایش داده نشود
 
 
 def _view_text(view: str) -> str:
@@ -165,7 +165,7 @@ def menu_markup(uid: int, view: str = "home") -> InlineKeyboardMarkup:
     elif view == "prices":
         rows = [[b("🥇 قیمت طلا", "pr_g"), b("💵 قیمت دلار", "pr_d")], [b("🪙 ارزهای خارجی", "pr_f")]]
     elif view == "sched":
-        rows = [[b(f"{_day_icon()} امروز", "s_t"), b("🌅 فردا", "s_n")], [b("🗓 کل هفته", "s_w")]]
+        rows = [[b(f"امروز {_day_icon()}", "s_t"), b("🌅 فردا", "s_n")], [b("🗓 کل هفته", "s_w")]]
     elif view == "football":
         rows = [[b("🌍 فوتبال خارجی", "fbf"), b("🇮🇷 فوتبال ایران", "fbi")]]
     elif view == "profile":
@@ -808,8 +808,9 @@ async def on_menu(cb: CallbackQuery, callback_data: AiMenu, bot: Bot, session, s
     if d.a in ("pr_g", "pr_d", "pr_f"):  # قیمت لحظه‌ای طلا / دلار / ارزهای دیجیتال
         await cb.answer("⏳ در حال گرفتن قیمت...")
         text = await {"pr_g": prices.gold_text, "pr_d": prices.dollar_text, "pr_f": prices.crypto_text}[d.a]()
-        await bot.send_message(chat_id, f"👤 {mention(u.id, u.full_name)}\n\n{text}",
-                               link_preview_options=LinkPreviewOptions(is_disabled=True))
+        sent = await bot.send_message(chat_id, f"👤 {mention(u.id, u.full_name)}\n\n{text}",
+                                      link_preview_options=LinkPreviewOptions(is_disabled=True))
+        asyncio.create_task(_delete_later(bot, chat_id, sent.message_id, 180))   # پیام قیمت بعد از ۳ دقیقه پاک می‌شود
         return await _drop_menu(cb)
     who = mention(u.id, u.full_name)
     if d.a == "coin":  # از کاربر می‌پرسد شیر یا خط

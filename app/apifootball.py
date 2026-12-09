@@ -23,7 +23,8 @@ LIVE_TTL, FOREIGN_LIVE_TTL, IDLE_TTL, TOMORROW_TTL, MIN_REMAINING = 180, 300, 90
 LIVE = {"1H", "2H", "ET", "BT", "P", "LIVE", "INT"}
 DONE = {"FT", "AET", "PEN"}
 _cache: dict = {}
-_remaining: int | None = None
+_rem: dict = {}          # کلید -> (درخواست باقی‌مانده، روز UTC)؛ سهمیهٔ API-Football هر روزِ UTC دوباره پر می‌شود
+_QUOTA = object()        # نشانهٔ «سهمیهٔ این کلید تمام شد»
 
 # اسم فارسی تیم‌های پرطرفدار (ترتیب مهم است: اسم‌های خاص‌تر اول)
 FA = [("esteghlal khuzestan", "استقلال خوزستان"), ("esteghlal", "استقلال"), ("persepolis", "پرسپولیس"),
@@ -40,8 +41,31 @@ FOREIGN = {39: "PL", 40: "ELC", 140: "PD", 135: "SA", 78: "BL1", 61: "FL1", 88: 
            45: "FAC", 48: "ELCUP", 143: "CDR", 137: "CIT", 81: "DFB", 66: "CDF", 307: "SPL", 203: "TSL", 17: "ACL"}
 
 
+def _keys() -> list:
+    """کلیدها به ترتیب استفاده: APIFOOTBALL_KEY (می‌تواند چند کلید با کاما باشد) و APIFOOTBALL_KEY2، APIFOOTBALL_KEY3 ..."""
+    raw = [os.getenv("APIFOOTBALL_KEY", "")] + [os.getenv(f"APIFOOTBALL_KEY{i}", "") for i in range(2, 6)]
+    out = []
+    for part in ",".join(raw).split(","):
+        part = part.strip()
+        if part and part not in out:
+            out.append(part)
+    return out
+
+
 def enabled() -> bool:
-    return bool(os.getenv("APIFOOTBALL_KEY", "").strip())
+    return bool(_keys())
+
+
+def _left(key: str):
+    """درخواست باقی‌ماندهٔ امروزِ یک کلید؛ None اگر هنوز نمی‌دانیم (یا روز عوض شده)."""
+    v = _rem.get(key)
+    return v[0] if v and v[1] == datetime.now(timezone.utc).date() else None
+
+
+def _remaining():
+    """بیشترین سهمیهٔ باقی‌مانده بین کلیدها؛ None یعنی لااقل یک کلید هنوز دست‌نخورده است."""
+    lefts = [_left(k) for k in _keys()]
+    return None if not lefts or None in lefts else max(lefts)
 
 
 def _leagues() -> set:
@@ -78,24 +102,39 @@ def parse(data: dict, leagues: set) -> list:
     return out
 
 
-async def _fetch(day: str):
-    global _remaining
-    key = os.getenv("APIFOOTBALL_KEY", "").strip()
+async def _fetch_one(day: str, key: str):
     try:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as sess:
             async with sess.get(URL, params={"date": day, "timezone": "Asia/Tehran"},
                                 headers={"x-apisports-key": key}) as r:
                 rem = r.headers.get("x-ratelimit-requests-remaining")
                 if rem and rem.isdigit():
-                    _remaining = int(rem)
+                    _rem[key] = (int(rem), datetime.now(timezone.utc).date())
                 data = await r.json()
-                if r.status != 200 or data.get("errors"):
-                    log.warning("api-football %s: %s", r.status, str(data.get("errors"))[:300])
+                errs = data.get("errors") or {}
+                if r.status == 429 or (isinstance(errs, dict) and "requests" in errs):
+                    _rem[key] = (0, datetime.now(timezone.utc).date())   # سهمیهٔ امروز این کلید تمام است
+                    log.warning("api-football key quota exhausted: %s", str(errs)[:200])
+                    return _QUOTA
+                if r.status != 200 or errs:
+                    log.warning("api-football %s: %s", r.status, str(errs)[:300])
                     return None
                 return parse(data, _leagues() | set(_foreign()))
     except Exception as e:  # noqa: BLE001
         log.warning("api-football failed: %s", e)
         return None
+
+
+async def _fetch(day: str):
+    """از اولین کلیدی که سهمیه دارد می‌گیرد؛ اگر تمام شد خودکار سراغ کلید بعدی می‌رود."""
+    for key in _keys():
+        left = _left(key)
+        if left is not None and left <= MIN_REMAINING:
+            continue
+        res = await _fetch_one(day, key)
+        if res is not _QUOTA:
+            return res
+    return None
 
 
 async def _all_today():
@@ -106,13 +145,13 @@ async def _all_today():
         ir, fo = _leagues(), _foreign()
         ttl = (LIVE_TTL if any(m["status"] in LIVE and m["lid"] in ir for m in c["items"])
                else FOREIGN_LIVE_TTL if any(m["status"] in LIVE and m["lid"] in fo for m in c["items"]) else IDLE_TTL)
-        if _remaining is not None and _remaining < 25:
+        if (_remaining() is not None and _remaining() < 25):
             ttl *= 3                   # سهمیه کم شده؛ کش را طولانی‌تر می‌کنیم
         if time.monotonic() - c["t"] < ttl:
             return c["items"]
-        if _remaining is not None and _remaining <= MIN_REMAINING:
+        if (_remaining() is not None and _remaining() <= MIN_REMAINING):
             return c["items"]          # سهمیهٔ امروز تمام می‌شود؛ از کش استفاده می‌کنیم
-    elif _remaining is not None and _remaining <= MIN_REMAINING:
+    elif (_remaining() is not None and _remaining() <= MIN_REMAINING):
         return None
     items = await _fetch(day)
     now_ = datetime.now(TZ)
@@ -167,7 +206,7 @@ async def foreign_tomorrow():
     day = (datetime.now(TZ) + timedelta(days=1)).date().isoformat()
     c = _cache.get("tom")
     fresh = c and c["day"] == day and time.monotonic() - c["t"] < TOMORROW_TTL
-    if not fresh and not (_remaining is not None and _remaining <= MIN_REMAINING):
+    if not fresh and not ((_remaining() is not None and _remaining() <= MIN_REMAINING)):
         items = await _fetch(day)
         if items is not None:
             c = _cache["tom"] = {"day": day, "t": time.monotonic(), "items": items}
