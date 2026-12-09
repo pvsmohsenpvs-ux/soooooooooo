@@ -121,10 +121,15 @@ STYLE = {"close": "danger",
 
 
 def _day_icon() -> str:
-    """عدد روزِ امروز (شمسی، وقت تهران) داخل دایره؛ جای ایموجی 📅 که عددش ثابت است."""
+    """عدد روزِ امروز (شمسی، وقت تهران) با ایموجی‌های بزرگ و واضح (مثل 1️⃣8️⃣)؛ جای ایموجی 📅 که عددش ثابت است."""
     import jdatetime
     n = jdatetime.date.fromgregorian(date=datetime.now(TZ).date()).day
-    return chr(0x2460 + n - 1) if n <= 20 else chr(0x3251 + n - 21)
+    return "".join(f"{c}\ufe0f\u20e3" for c in str(n))
+
+
+def _view_text(view: str) -> str:
+    """متن هر صفحهٔ منو؛ در صفحهٔ برنامهٔ کلاسی آیکون 📅 با عدد امروز عوض می‌شود."""
+    return VIEW_TEXT[view].replace("📅", _day_icon(), 1) if view == "sched" else VIEW_TEXT[view]
 
 
 def _btn(text: str, data: str, style: str | None = None) -> InlineKeyboardButton:
@@ -160,7 +165,7 @@ def menu_markup(uid: int, view: str = "home") -> InlineKeyboardMarkup:
     elif view == "prices":
         rows = [[b("🥇 قیمت طلا", "pr_g"), b("💵 قیمت دلار", "pr_d")], [b("🪙 ارزهای خارجی", "pr_f")]]
     elif view == "sched":
-        rows = [[b("📅 امروز", "s_t"), b("🌅 فردا", "s_n")], [b("🗓 کل هفته", "s_w")]]
+        rows = [[b(f"{_day_icon()} امروز", "s_t"), b("🌅 فردا", "s_n")], [b("🗓 کل هفته", "s_w")]]
     elif view == "football":
         rows = [[b("🌍 فوتبال خارجی", "fbf"), b("🇮🇷 فوتبال ایران", "fbi")]]
     elif view == "profile":
@@ -571,7 +576,7 @@ async def on_menu(cb: CallbackQuery, callback_data: AiMenu, bot: Bot, session, s
     if d.a == "home" or d.a in VIEWS:  # جابه‌جایی بین دسته‌ها (همان پیام ویرایش می‌شود)
         view = "home" if d.a == "home" else VIEWS[d.a]
         with suppress(TelegramAPIError):
-            await cb.message.edit_text(VIEW_TEXT[view], reply_markup=menu_markup(d.u, view))
+            await cb.message.edit_text(_view_text(view), reply_markup=menu_markup(d.u, view))
         _arm(bot, chat_id, cb.message.message_id)
         return await cb.answer()
     if d.a == "ord":  # سفارش‌های من (خلاصه به‌صورت پاپ‌آپ؛ جزئیات کامل در چت خصوصی ربات)
