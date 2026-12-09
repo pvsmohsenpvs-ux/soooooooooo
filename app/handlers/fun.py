@@ -37,7 +37,8 @@ _fal_daily: dict = {}   # (user, تاریخ تهران) -> تعداد فال ا�
 _lookup: dict = {}   # (chat, user) -> زمان انقضای انتظار برای آیدی «لقب و نقش»
 TAG_WAIT = 180       # ثانیه؛ اگر کاربر در این مدت تگ نفرستد، پیام ربات پاک می‌شود
 _tagwait: dict = {}  # (chat, user) -> (زمان انقضا، شمارهٔ پیام درخواست ربات)
-_cfgwait: dict = {}  # (chat, user) -> (زمان انقضا، شمارهٔ پیام درخواست) برای «حجم دلخواه» کانفیگ
+_cfgwait: dict = {}  # (chat, user) -> (زمان انقضا، شمارهٔ پیام درخواست، مرحله gb|name، حجم) برای خرید کانفیگ
+_cfgpend: dict = {}  # (chat, user) -> (حجم، اسم کانفیگ، زمان انقضا)؛ خریدِ منتظر تأیید پرداخت
 ID_RE = re.compile(r"^(?:\d{5,15}|@?[A-Za-z0-9_]{4,32})$")
 
 
@@ -108,7 +109,7 @@ STYLE = {"close": "danger",
          "ttt_u": "primary", "c_tb": "primary",
          "tb_e": "primary", "tb_n": "primary", "tb_h": "primary", "tb_i": "primary",
          "c_px": "primary", "tag": "primary", "c_shop": "primary", "c_cfg": "primary", "c_v2": "primary",
-         "cb_c": "primary", **{f"cb_{g}": "success" for g in shop.PACKS}, "px_h": "primary", "px_i": "primary", "px_s": "primary",
+         "cb_c": "primary", "ord": "success", **{f"cb_{g}": "success" for g in shop.PACKS}, "px_h": "primary", "px_i": "primary", "px_s": "primary",
          "s_t": "success", "s_n": "primary", "s_w": "primary",
          "me": "primary", "board": "primary", "roles": "primary",
          "rules": "primary", "help": "primary", "bans": "danger"}
@@ -137,7 +138,8 @@ def menu_markup(uid: int, view: str = "home") -> InlineKeyboardMarkup:
     elif view == "proxy":
         rows = [[b("📱 همراه اول", "px_h"), b("📶 ایرانسل", "px_i"), b("🌐 شاتل", "px_s")]]
     elif view == "shop":
-        rows = [[b("🏷 تعویض تگ با سکه", "tag"), b("⚙️ خرید کانفیگ", "c_cfg")]]
+        rows = [[b("🏷 تعویض تگ با سکه", "tag"), b("⚙️ خرید کانفیگ", "c_cfg")],
+                [b("📦 سفارش‌های من", "ord")]]
     elif view == "shopcfg":
         rows = [[b("🔐 کانفیگ v2ray", "c_v2")]]
     elif view == "shopv2":
@@ -430,13 +432,17 @@ def _cfg_confirm_markup(uid: int, gb: int) -> InlineKeyboardMarkup:
         [_btn("🔙 بازگشت", AiMenu(u=uid, a="c_v2").pack()), _btn("✖️ لغو", AiMenu(u=uid, a="cb_x").pack(), "danger")]])
 
 
+def _cfg_cancel_markup(uid: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[_btn("❌ لغو", AiMenu(u=uid, a="cb_x").pack(), "danger")]])
+
+
 async def maybe_cfg(m: Message, bot: Bot, session) -> bool:
-    """بعد از زدن «حجم دلخواه»: پیام بعدیِ همان کاربر عدد گیگ است. True یعنی مصرف شد."""
+    """مراحل نوشتنیِ خرید کانفیگ در گروه: (حجم دلخواه) و بعد اسم کانفیگ. True یعنی پیام مصرف شد."""
     key = (m.chat.id, m.from_user.id)
     wait = _cfgwait.get(key)
     if wait is None:
         return False
-    exp, prompt_id = wait
+    exp, prompt_id, stage, gb = wait
     text = (m.text or "").strip()
     if not text:
         return False
@@ -445,24 +451,45 @@ async def maybe_cfg(m: Message, bot: Bot, session) -> bool:
         with suppress(TelegramAPIError):
             await bot.delete_message(m.chat.id, prompt_id)
         return False
-    gb = shop.parse_gb(text)
-    if gb is None or gb < shop.MIN_GB:
-        note = await m.reply(f"❌ فقط یک عدد بفرست؛ حداقل {shop.fa(shop.MIN_GB)} گیگ.")
+    u = m.from_user
+
+    async def _warn(msg: str) -> bool:
+        note = await m.reply(msg)
         asyncio.create_task(_delete_later(bot, m.chat.id, note.message_id, 20))
         return True
+
+    if stage == "gb":  # حجم دلخواه
+        gb = shop.parse_gb(text)
+        if gb is None or gb < shop.MIN_GB:
+            return await _warn(f"❌ فقط یک عدد بفرست؛ حداقل {shop.fa(shop.MIN_GB)} گیگ.")
+        balance = (await get_wallet(session, m.chat.id, u.id)).coins
+        if balance < shop.price(gb):
+            _cfgwait.pop(key, None)
+            with suppress(TelegramAPIError):
+                await bot.delete_message(m.chat.id, prompt_id)
+            return await _warn(shop.low_coins_text(gb, balance))
+        with suppress(TelegramAPIError):   # پیام درخواستِ قبلی و عددِ کاربر پاک می‌شود
+            await bot.delete_message(m.chat.id, prompt_id)
+            await m.delete()
+        sent = await m.answer(f"{mention(u.id, u.full_name)}\n" + shop.name_prompt(gb), reply_markup=_cfg_cancel_markup(u.id))
+        _cfgwait[key] = (time.monotonic() + TAG_WAIT, sent.message_id, "name", gb)
+        asyncio.create_task(_delete_later(bot, m.chat.id, sent.message_id, TAG_WAIT))
+        return True
+
+    name = shop.clean_name(text)  # اسم کانفیگ
+    if name is None:
+        return await _warn(f"❌ اسم حداکثر {shop.fa(shop.NAME_MAX)} حرف می‌تواند باشد؛ کوتاه‌تر بفرست.")
     _cfgwait.pop(key, None)
-    with suppress(TelegramAPIError):   # پیام درخواستِ قبلی ربات و پیام عددِ کاربر پاک می‌شود
+    with suppress(TelegramAPIError):
         await bot.delete_message(m.chat.id, prompt_id)
-    u = m.from_user
     balance = (await get_wallet(session, m.chat.id, u.id)).coins
     if balance < shop.price(gb):
-        note = await m.reply(shop.low_coins_text(gb, balance))
-        asyncio.create_task(_delete_later(bot, m.chat.id, note.message_id, 20))
-        return True
+        return await _warn(shop.low_coins_text(gb, balance))
     with suppress(TelegramAPIError):
         await m.delete()
-    sent = await m.answer(shop.confirm_text(gb, balance), reply_markup=_cfg_confirm_markup(u.id, gb))
-    asyncio.create_task(_delete_later(bot, m.chat.id, sent.message_id, 120))
+    _cfgpend[key] = (gb, name, time.monotonic() + 300)
+    sent = await m.answer(shop.confirm_text(gb, balance, name), reply_markup=_cfg_confirm_markup(u.id, gb))
+    asyncio.create_task(_delete_later(bot, m.chat.id, sent.message_id, 300))
     return True
 
 
@@ -508,6 +535,7 @@ async def on_menu(cb: CallbackQuery, callback_data: AiMenu, bot: Bot, session, s
         return await cb.answer("❌ تعویض تگ لغو شد.")
     if d.a == "cb_x":  # لغو خرید کانفیگ (قبل از پرداخت؛ سکه‌ای کم نشده)
         _cfgwait.pop((chat_id, u.id), None)
+        _cfgpend.pop((chat_id, u.id), None)
         with suppress(TelegramAPIError):
             await cb.message.delete()
         return await cb.answer("❌ خرید کانفیگ لغو شد.")
@@ -519,43 +547,55 @@ async def on_menu(cb: CallbackQuery, callback_data: AiMenu, bot: Bot, session, s
             await cb.message.edit_text(VIEW_TEXT[view], reply_markup=menu_markup(d.u, view))
         _arm(bot, chat_id, cb.message.message_id)
         return await cb.answer()
+    if d.a == "ord":  # سفارش‌های من (خلاصه به‌صورت پاپ‌آپ؛ جزئیات کامل در چت خصوصی ربات)
+        _arm(bot, chat_id, cb.message.message_id)
+        return await cb.answer(await shop.orders_brief(session, u.id), show_alert=True)
     if d.a == "cb_c":  # حجم دلخواه کانفیگ: عدد گیگ را در پیام بعدی می‌خواهد
         sent = await bot.send_message(
             chat_id, f"⚙️ {mention(u.id, u.full_name)} حجم دلخواه کانفیگ را به گیگ بفرست (فقط عدد، حداقل {shop.fa(shop.MIN_GB)}) 👇\n"
                      f"💰 هر ۱ گیگ {shop.fa(shop.PRICE_PER_GB)} سکه",
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                _btn("❌ لغو", AiMenu(u=u.id, a="cb_x").pack(), "danger")]]))
-        _cfgwait[(chat_id, u.id)] = (time.monotonic() + TAG_WAIT, sent.message_id)
+            reply_markup=_cfg_cancel_markup(u.id))
+        _cfgwait[(chat_id, u.id)] = (time.monotonic() + TAG_WAIT, sent.message_id, "gb", 0)
         asyncio.create_task(_delete_later(bot, chat_id, sent.message_id, TAG_WAIT))
         await cb.answer()
         return await _drop_menu(cb)
-    if d.a.startswith("cb_") and d.a[3:].isdigit():  # انتخاب حجم آماده -> صفحهٔ تأیید پرداخت
+    if d.a.startswith("cb_") and d.a[3:].isdigit():  # انتخاب حجم آماده -> گرفتن اسم کانفیگ
         gb = int(d.a[3:])
         if not shop.valid_gb(gb):
             return await cb.answer()
         balance = (await get_wallet(session, chat_id, u.id)).coins
         if balance < shop.price(gb):
             return await cb.answer(shop.low_coins_text(gb, balance), show_alert=True)
-        with suppress(TelegramAPIError):
-            await cb.message.edit_text(shop.confirm_text(gb, balance), reply_markup=_cfg_confirm_markup(d.u, gb))
-        _arm(bot, chat_id, cb.message.message_id)
-        return await cb.answer()
+        sent = await bot.send_message(chat_id, f"{mention(u.id, u.full_name)}\n" + shop.name_prompt(gb),
+                                      reply_markup=_cfg_cancel_markup(u.id))
+        _cfgwait[(chat_id, u.id)] = (time.monotonic() + TAG_WAIT, sent.message_id, "name", gb)
+        asyncio.create_task(_delete_later(bot, chat_id, sent.message_id, TAG_WAIT))
+        await cb.answer()
+        return await _drop_menu(cb)
     if d.a.startswith("cby_") and d.a[4:].isdigit():  # تأیید پرداخت: سکه کم می‌شود و سفارش برای ادمین می‌رود
         gb = int(d.a[4:])
-        if not shop.valid_gb(gb):
-            return await cb.answer()
+        pend = _cfgpend.get((chat_id, u.id))
+        if not shop.valid_gb(gb) or not pend or pend[0] != gb or time.monotonic() > pend[2]:
+            _cfgpend.pop((chat_id, u.id), None)
+            with suppress(TelegramAPIError):
+                await cb.message.delete()
+            return await cb.answer("⌛ مهلت این خرید تمام شد؛ دوباره از منوی ai شروع کن.", show_alert=True)
         if _cool(("buy", chat_id, u.id), 10):  # جلوگیری از دوبار پرداخت با دوبار زدن
             return await cb.answer("⏳ چند ثانیه صبر کن!", show_alert=True)
         chat = await session.get(Chat, chat_id)
-        order, err = await shop.purchase(bot, session, chat_id, chat.title if chat else "", u, gb, settings.admin_ids)
+        order, err = await shop.purchase(bot, session, chat_id, chat.title if chat else "", u, gb,
+                                         settings.admin_ids, name=pend[1])
         if err:
             return await cb.answer(err, show_alert=True)
+        _cfgpend.pop((chat_id, u.id), None)
         me = await bot.me()
         balance = await session.scalar(select(Wallet.coins).where(Wallet.chat_id == chat_id, Wallet.user_id == u.id)) or 0
         text = (f"✅ {mention(u.id, u.full_name)} پرداخت انجام شد!\n{LINE}\n"
-                f"📦 {shop.fa(gb)} گیگ کانفیگ v2ray · 🪙 {shop.fa(order.coins)} سکه کم شد (موجودی: <b>{shop.fa(balance)}</b>)\n\n"
-                + ("📩 پیام سفارش داخل ربات برات ارسال شد." if order.user_notified
-                   else "📩 برای ادامه وارد ربات شو و استارت بزن؛ پیام سفارشت همان‌جا میاد 👇"))
+                + shop.card(f"🏷 اسم کانفیگ: <b>{esc(order.name)}</b>", f"📦 {shop.fa(gb)} گیگ v2ray",
+                            f"🪙 {shop.fa(order.coins)} سکه کم شد · موجودی: <b>{shop.fa(balance)}</b>",
+                            f"📍 وضعیت: <b>{shop.status_label(order)}</b>")
+                + ("\n📩 پیام سفارش داخل ربات برات ارسال شد." if order.user_notified
+                   else "\n📩 برای ادامه وارد ربات شو و استارت بزن؛ پیام سفارشت همان‌جا میاد 👇"))
         with suppress(TelegramAPIError):
             await cb.message.edit_text(text, reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
                 InlineKeyboardButton(text="📩 رفتن به ربات", url=f"https://t.me/{me.username}?start=order_{order.id}")]]))

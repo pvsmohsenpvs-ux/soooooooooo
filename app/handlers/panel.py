@@ -151,7 +151,8 @@ def add_group_button(username: str) -> InlineKeyboardButton:
 def main_keyboard(is_staff: bool) -> ReplyKeyboardMarkup:
     """دکمه‌های همیشگی زیر کادر نوشتن پیام"""
     rows = ([[KeyboardButton(text=PANEL_BTN, style=P), KeyboardButton(text=ADD_BTN, style=G)]]
-            if is_staff else [[KeyboardButton(text=MYBD_BTN), KeyboardButton(text=COINS_BTN)],
+            if is_staff else [[KeyboardButton(text=shop.SHOP_BTN, style=P), KeyboardButton(text=shop.ORDERS_BTN, style=G)],
+                              [KeyboardButton(text=COINS_BTN, style=P), KeyboardButton(text=MYBD_BTN)],
                               [KeyboardButton(text=RULES_BTN), KeyboardButton(text=HELP_BTN)]])
     return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True, is_persistent=True,
                                input_field_placeholder="از دکمه‌های پایین استفاده کنید")
@@ -429,7 +430,7 @@ async def coins_view(s, chat: Chat, page: int):
     pages = max(1, -(-total // PAGE))
     page = max(0, min(page, pages - 1))
     rows_db = await top_members(s, chat.id, PAGE, offset=page * PAGE)
-    rows = [[btn(f"{ROLE_ICON.get(m.role, '👤')} {(m.full_name or str(m.user_id))[:22]}  ·  🪙 {c}",
+    rows = [[btn(f"{ROLE_ICON.get(m.role, '👤')} {(m.title or m.full_name or str(m.user_id))[:22]}  ·  🪙 {c}",
                  a="coin_m", c=chat.id, u=m.user_id, p=page)] for m, c in rows_db]
     rows += [pager("coins", chat.id, page, pages),
              [btn(f"🔄 ریست سکهٔ همه به {START_COINS}", R, a="coin_all", c=chat.id)],
@@ -443,8 +444,9 @@ async def coins_view(s, chat: Chat, page: int):
 async def coin_member_view(s, chat: Chat, t: Member, page: int):
     w = await get_wallet(s, chat.id, t.user_id)
     c, u, p = chat.id, t.user_id, page
-    text = (f"{head('🪙', 'سکهٔ ' + esc(t.full_name or t.user_id))}\n\n"
-            + card(f"💰 موجودی: <b>{w.coins}</b>") + "\nیک گزینه را انتخاب کنید 👇")
+    text = (f"{head('🪙', 'سکهٔ ' + esc(t.title or t.full_name or t.user_id))}\n\n"
+            + card(f"👤 نام تلگرام: {esc(t.full_name or t.user_id)}", f"🏷 لقب: <b>{esc(t.title) if t.title else 'ندارد'}</b>",
+                   f"💰 موجودی: <b>{w.coins}</b>") + "\nیک گزینه را انتخاب کنید 👇")
     return text, kb(
         [btn("−۱۰", R, a="coin_add", c=c, u=u, p=p, v="-10"), btn("−۵", R, a="coin_add", c=c, u=u, p=p, v="-5"),
          btn("−۱", R, a="coin_add", c=c, u=u, p=p, v="-1")],
@@ -544,8 +546,9 @@ async def start(m: Message, command: CommandObject, bot: Bot, session, settings:
         return
 
     hint = ("برای مدیریت از دکمه‌های پایین صفحه استفاده کنید." if staff
-            else "چه کاری از دستم برمیاد؟ 😊\nاز دکمه‌های پایین صفحه استفاده کن:\n"
-                 "🎂 ثبت تولد\n🪙 دیدن سکه‌هات\n📜 قوانین گروه\n📖 راهنما")
+            else f"چه کاری از دستم برمیاد؟ 😊\nاز دکمه‌های پایین صفحه استفاده کن:\n{LINE}\n"
+                 "🛍 فروشگاه (خرید کانفیگ با سکه)\n📦 پیگیری سفارش‌هات\n🪙 دیدن سکه‌هات\n"
+                 "🎂 ثبت تولد\n📜 قوانین گروه\n📖 راهنما")
     await m.answer(f"{greet}\n\n{hint}", reply_markup=main_keyboard(staff))
 
 
@@ -583,7 +586,7 @@ async def btn_rules(m: Message, session, state: FSMContext):
     if len(chats) == 1:
         return await m.answer(rules_text(chats[0], guide=False))
     await m.answer("📜 قوانین کدام گروه را می‌خواهی؟",
-                   reply_markup=kb(*[[btn(f"📜 {c.title or c.id}"[:60], a="rl", u=c.id)] for c in chats]))
+                   reply_markup=kb(*[[btn(f"📜 {c.title or c.id}"[:60], P, a="rl", u=c.id)] for c in chats]))
 
 
 @router.callback_query(Menu.filter(F.a == "rl"))
@@ -604,9 +607,12 @@ async def btn_coins(m: Message, session, state: FSMContext):
         return await m.answer("🪙 هنوز در هیچ گروهی ثبت نشده‌ای؛ بعد از اولین پیامت در گروه، سکه‌هایت اینجا نمایش داده می‌شود.")
     rows = {w.chat_id: w.coins for w in (await session.scalars(select(Wallet).where(
         Wallet.user_id == m.from_user.id, Wallet.chat_id.in_([c.id for c in chats])))).all()}
-    lines = "\n".join(f"• {esc(c.title or c.id)} — <b>{rows.get(c.id, START_COINS)}</b> سکه" for c in chats)
-    await m.answer(f"🪙 <b>سکه‌های من</b>\n{LINE}\n{lines}\n{LINE}\n"
-                   f"🎮 ورود به هر بازی دوز {ENTRY_FEE} سکه است و برنده {PRIZE} سکه می‌گیرد.")
+    lines = "\n".join(f"💬 {esc(c.title or c.id)} — <b>{rows.get(c.id, START_COINS)}</b> 🪙" for c in chats)
+    await m.answer(f"🪙 ❖ <b>کیف پول من</b> ❖\n{LINE}\n{card(lines)}\n"
+                   f"🎮 ورود به هر بازی دوز {ENTRY_FEE} سکه است و برنده {PRIZE} سکه می‌گیرد.\n"
+                   "🛍 سکه‌هات را در فروشگاه خرج کن 👇",
+                   reply_markup=kb([InlineKeyboardButton(text="🛍 رفتن به فروشگاه", style=G,
+                                                         callback_data=shop.ShopU(a="shop").pack())]))
 
 
 @router.message(F.text == HELP_BTN)

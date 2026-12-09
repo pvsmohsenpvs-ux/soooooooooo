@@ -18,6 +18,7 @@ EXTRA_COLUMNS = [
     ("chats", "sleep_until", "TIMESTAMP"),
     ("class_slots", "alt", "INTEGER DEFAULT 0"),
     ("wallets", "last_daily", "VARCHAR(10)"),
+    ("config_orders", "name", "VARCHAR(40)"),
 ]
 
 
