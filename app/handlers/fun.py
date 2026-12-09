@@ -439,6 +439,11 @@ async def on_menu(cb: CallbackQuery, callback_data: AiMenu, bot: Bot, session, s
         with suppress(TelegramAPIError):
             await cb.message.delete()
         return await cb.answer()
+    if d.a == "tag_x":  # لغو تعویض تگ (فقط برای صاحب درخواست؛ سکه‌ای کم نشده)
+        _tagwait.pop((chat_id, u.id), None)
+        with suppress(TelegramAPIError):
+            await cb.message.delete()
+        return await cb.answer("❌ تعویض تگ لغو شد.")
     if is_sleeping(await session.get(Chat, chat_id)):  # ربات خوابیده
         return await cb.answer("😴 ربات خوابیده؛ فردا صبح بیدار می‌شه.", show_alert=True)
     if d.a == "home" or d.a in VIEWS:  # جابه‌جایی بین دسته‌ها (همان پیام ویرایش می‌شود)
@@ -603,7 +608,9 @@ async def on_menu(cb: CallbackQuery, callback_data: AiMenu, bot: Bot, session, s
         _tagwait[(chat_id, u.id)] = time.monotonic() + 120
         sent = await bot.send_message(
             chat_id, f"🏷 {mention(u.id, u.full_name)} متن تگ جدیدت رو بفرست (حداکثر {extras.TAG_MAX_LEN} حرف) 👇\n"
-                     f"🪙 {extras.TAG_COST} سکه کم می‌شه و تگ {extras.TAG_DAYS} روز می‌مونه؛ بعدش تگ قبلیت برمی‌گرده.")
+                     f"🪙 {extras.TAG_COST} سکه کم می‌شه و تگ {extras.TAG_DAYS} روز می‌مونه؛ بعدش تگ قبلیت برمی‌گرده.",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                _btn("❌ لغو", AiMenu(u=u.id, a="tag_x").pack(), "danger")]]))
         asyncio.create_task(_delete_later(bot, chat_id, sent.message_id, 120))
         await cb.answer()
         return await _drop_menu(cb)
