@@ -11,7 +11,7 @@ from aiogram.types import (BotCommand, BotCommandScopeChat, CallbackQuery, Inlin
                            ReplyKeyboardMarkup)
 from sqlalchemy import delete, func, select
 
-from app import moderation
+from app import moderation, shop
 from app import schedule as sched
 from app.coins import ENTRY_FEE, PRIZE, START_COINS, Wallet, get_wallet, reset_coins, top_members
 from app.callbacks import CapOk, Menu
@@ -105,17 +105,40 @@ def pager(a: str, c: int, page: int, pages: int):
 
 
 # ---------- گارد دسترسی ----------
+# کارهای شخصی خود کاربر (تولد و قوانین) جزو پنل مدیریت نیستند و قفل نمی‌شوند
+SELF_ACTIONS = {"noop", "rl", "mybd", "bd_edit", "bd_del"}
+
+
 class PanelGuard(BaseMiddleware):
     async def __call__(self, handler, event: CallbackQuery, data):
         cd = event.data or ""
         if cd.startswith("m:"):
             m = Menu.unpack(cd)
+            # تا ادمین سفارش کانفیگ را «تأیید خواندن» نکرده، پنل مدیریت کار نمی‌کند
+            if m.a not in SELF_ACTIONS and await shop.blocked(data["session"], event.from_user.id, data["settings"].admin_ids):
+                await event.answer(shop.BLOCK_ALERT, show_alert=True)
+                return await shop.resend_pending(data["bot"], data["session"], event.from_user.id)
             if m.c and not await can_manage(data["session"], m.c, event.from_user.id, data["settings"].admin_ids):
                 return await event.answer("⛔ دسترسی ندارید.", show_alert=True)
         return await handler(event, data)
 
 
 router.callback_query.middleware(PanelGuard())
+
+
+class PanelMsgGuard(BaseMiddleware):
+    """وسط کار در پنل (مثلاً نوشتن اطلاعیه) هم اگر سفارش تأییدنشده باشد، ادامه ندهد."""
+    async def __call__(self, handler, event: Message, data):
+        state = data.get("state")
+        raw = (await state.get_state() if state else None) or ""
+        if (raw.startswith("Form:") and raw != "Form:bd_self" and event.from_user
+                and await shop.blocked(data["session"], event.from_user.id, data["settings"].admin_ids)):
+            await event.answer(shop.BLOCK_TEXT)
+            return await shop.resend_pending(data["bot"], data["session"], event.from_user.id)
+        return await handler(event, data)
+
+
+router.message.middleware(PanelMsgGuard())
 
 
 # ---------- منوی اصلی ----------
@@ -185,12 +208,12 @@ def group_view(chat: Chat, key: str):
             [btn("📅 برنامهٔ هفتگی", P, a="sch", c=cid)]]
     elif key == "set":
         title, rows = head("⚙️", "تنظیمات"), [
-            [btn("🛡 تنظیمات گروه", P, a="set", c=cid), btn("📂 گروه‌های من", a="chats")],
+            [btn("🛡 تنظیمات گروه", P, a="set", c=cid), btn("📂 گروه‌های من", P, a="chats")],
             [btn("🛡 پروکسی‌ها", P, a="px", c=cid)]]
     else:
         title, rows = head("👥", "اعضا و گزارش"), [
             [btn("👥 اعضا", P, a="members", c=cid), btn("📊 آمار", P, a="stats", c=cid)],
-            [btn("🚫 بن‌شده‌ها", a="bans", c=cid)]]
+            [btn("🚫 بن‌شده‌ها", R, a="bans", c=cid)]]
     rows.append([btn("🏠 منوی اصلی", a="home", c=cid)])
     return f"{title}\n💬 {esc(chat.title)}\n\nیکی از ابزارهای زیر را انتخاب کنید 👇", kb(*rows)
 
@@ -433,6 +456,9 @@ async def coin_member_view(s, chat: Chat, t: Member, page: int):
 
 # ---------- شروع و لغو ----------
 async def open_panel(m: Message, bot: Bot, session, settings: Settings) -> None:
+    if await shop.blocked(session, m.from_user.id, settings.admin_ids):   # سفارش کانفیگِ تأییدنشده
+        await m.answer(shop.BLOCK_TEXT)
+        return await shop.resend_pending(bot, session, m.from_user.id)
     chats = await staff_chats(session, m.from_user.id, settings.admin_ids)
     if len(chats) == 1:
         text, markup = await home_view(session, chats[0])
@@ -488,6 +514,11 @@ async def start(m: Message, command: CommandObject, bot: Bot, session, settings:
         await m.answer("🛡 <b>تأیید هویت</b>\n━━━━━━━━━━━━━━━━\nدکمهٔ «✅ تأیید» را بزنید تا ثابت شود شما ربات نیستید.",
                        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
                            InlineKeyboardButton(text="✅ تأیید", callback_data=CapOk(c=cid).pack())]]))
+        return
+
+    if args.startswith("order_"):  # بعد از خرید کانفیگ: دکمهٔ «رفتن به ربات» داخل گروه
+        await m.answer(greet, reply_markup=main_keyboard(staff))
+        await shop.on_user_start(m, session, args)
         return
 
     if args.startswith("w_"):  # قوانین فقط برای خود فرد (بعد از تأیید کپچا)

@@ -12,7 +12,7 @@ from aiogram.types import (CallbackQuery, InlineKeyboardButton, InlineKeyboardMa
                            Message)
 from sqlalchemy import func, select, update
 
-from app import ai, apifootball, extras, football, hafez
+from app import ai, apifootball, extras, football, hafez, shop
 from app import fa_football as fa
 from app import schedule as sched
 from app.coins import Wallet, get_wallet
@@ -37,6 +37,7 @@ _fal_daily: dict = {}   # (user, تاریخ تهران) -> تعداد فال ا�
 _lookup: dict = {}   # (chat, user) -> زمان انقضای انتظار برای آیدی «لقب و نقش»
 TAG_WAIT = 180       # ثانیه؛ اگر کاربر در این مدت تگ نفرستد، پیام ربات پاک می‌شود
 _tagwait: dict = {}  # (chat, user) -> (زمان انقضا، شمارهٔ پیام درخواست ربات)
+_cfgwait: dict = {}  # (chat, user) -> (زمان انقضا، شمارهٔ پیام درخواست) برای «حجم دلخواه» کانفیگ
 ID_RE = re.compile(r"^(?:\d{5,15}|@?[A-Za-z0-9_]{4,32})$")
 
 
@@ -75,7 +76,8 @@ def _arm(bot: Bot, chat_id: int, message_id: int, delay: int = MENU_IDLE) -> Non
     asyncio.create_task(_later())
 
 
-VIEWS = {"c_fb": "football", "c_t": "tests", "c_g": "games", "c_p": "profile", "c_r": "rules", "c_ttt": "ttt", "c_tb": "tttbot", "c_s": "sched", "c_px": "proxy"}
+VIEWS = {"c_fb": "football", "c_t": "tests", "c_g": "games", "c_p": "profile", "c_r": "rules", "c_ttt": "ttt", "c_tb": "tttbot", "c_s": "sched", "c_px": "proxy",
+         "c_shop": "shop", "c_cfg": "shopcfg", "c_v2": "shopv2"}
 VIEW_TEXT = {
     "home": f"🤖 <b>دستیار هوشمند کلاس</b>\n{LINE}\nیکی از دسته‌ها را انتخاب کن 👇",
     "football": f"⚽ <b>فوتبال امروز</b>\n{LINE}\nکدوم بازی‌ها رو می‌خوای؟ 👇",
@@ -87,6 +89,10 @@ VIEW_TEXT = {
               "😈 سخت: بی‌نقص؛ نمی‌شود بردش\n🇮🇷 ایران مود: بی‌نقص و گاهی دوتا حرکت می‌زند!",
     "proxy": f"🛡 <b>پروکسی</b>\n{LINE}\nاپراتور خودت را انتخاب کن 👇",
     "sched": f"📅 <b>برنامهٔ کلاسی</b>\n{LINE}\nکدوم رو می‌خوای؟ 👇",
+    "shop": f"🛍 <b>فروشگاه ai</b>\n{LINE}\nیکی را انتخاب کن 👇",
+    "shopcfg": f"⚙️ <b>خرید کانفیگ</b>\n{LINE}\nنوع کانفیگ را انتخاب کن 👇",
+    "shopv2": (f"🔐 <b>کانفیگ v2ray</b>\n{LINE}\n💰 هر ۱ گیگ کانفیگ <b>{shop.fa(shop.PRICE_PER_GB)} سکه</b> می‌باشد.\n\n"
+               "حجم مورد نظر را انتخاب کن 👇"),
     "profile": f"👤 <b>پروفایل و لیدربورد</b>\n{LINE}\nیکی را انتخاب کن 👇",
     "rules": f"📜 <b>قوانین و راهنما</b>\n{LINE}\nیکی را انتخاب کن 👇",
 }
@@ -101,7 +107,8 @@ STYLE = {"close": "danger",
          "coin": "primary", "c_ttt": "primary", "coins": "primary", "daily": "success",
          "ttt_u": "primary", "c_tb": "primary",
          "tb_e": "primary", "tb_n": "primary", "tb_h": "primary", "tb_i": "primary",
-         "c_px": "primary", "tag": "primary", "px_h": "primary", "px_i": "primary", "px_s": "primary",
+         "c_px": "primary", "tag": "primary", "c_shop": "primary", "c_cfg": "primary", "c_v2": "primary",
+         "cb_c": "primary", **{f"cb_{g}": "success" for g in shop.PACKS}, "px_h": "primary", "px_i": "primary", "px_s": "primary",
          "s_t": "success", "s_n": "primary", "s_w": "primary",
          "me": "primary", "board": "primary", "roles": "primary",
          "rules": "primary", "help": "primary", "bans": "danger"}
@@ -129,6 +136,13 @@ def menu_markup(uid: int, view: str = "home") -> InlineKeyboardMarkup:
         rows = [[b("😌 راحت", "tb_e"), b("🙂 نرمال", "tb_n")], [b("😈 سخت", "tb_h"), b("🇮🇷 ایران مود", "tb_i")]]
     elif view == "proxy":
         rows = [[b("📱 همراه اول", "px_h"), b("📶 ایرانسل", "px_i"), b("🌐 شاتل", "px_s")]]
+    elif view == "shop":
+        rows = [[b("🏷 تعویض تگ با سکه", "tag"), b("⚙️ خرید کانفیگ", "c_cfg")]]
+    elif view == "shopcfg":
+        rows = [[b("🔐 کانفیگ v2ray", "c_v2")]]
+    elif view == "shopv2":
+        rows = [[b(f"📦 {shop.fa(g)} گیگ · {shop.fa(shop.price(g))} سکه", f"cb_{g}")] for g in shop.PACKS]
+        rows.append([b(f"✏️ حجم دلخواه (حداقل {shop.fa(shop.MIN_GB)} گیگ)", "cb_c")])
     elif view == "sched":
         rows = [[b("📅 امروز", "s_t"), b("🌅 فردا", "s_n")], [b("🗓 کل هفته", "s_w")]]
     elif view == "football":
@@ -143,9 +157,9 @@ def menu_markup(uid: int, view: str = "home") -> InlineKeyboardMarkup:
             [b("⚽ فوتبال امروز", "c_fb")],
             [b("👤 پروفایل و لیدربورد", "c_p")], [b("📜 قوانین و راهنما", "c_r")],
             [b("🔮 فال حافظ", "fal"), b("📅 برنامهٔ کلاسی", "c_s")],
-            [b("🛡 پروکسی", "c_px"), b("🏷 تعویض تگ با سکه", "tag")],
+            [b("🛡 پروکسی", "c_px"), b("🛍 فروشگاه ai", "c_shop")],
             [b("✖️ بستن منو", "close")]])
-    back = {"ttt": "c_g", "tttbot": "c_ttt"}.get(view, "home")  # بازگشت به یک مرحله قبل
+    back = {"ttt": "c_g", "tttbot": "c_ttt", "shopcfg": "c_shop", "shopv2": "c_cfg"}.get(view, "home")  # بازگشت به یک مرحله قبل
     rows.append([_btn("🔙 بازگشت", AiMenu(u=uid, a=back).pack()), b("✖️ بستن منو", "close")])  # بازگشت: بی‌رنگ
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -410,6 +424,48 @@ async def maybe_tag(m: Message, bot: Bot, session) -> bool:
     return True
 
 
+def _cfg_confirm_markup(uid: int, gb: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [_btn("✅ تأیید و پرداخت", AiMenu(u=uid, a=f"cby_{gb}").pack(), "success")],
+        [_btn("🔙 بازگشت", AiMenu(u=uid, a="c_v2").pack()), _btn("✖️ لغو", AiMenu(u=uid, a="cb_x").pack(), "danger")]])
+
+
+async def maybe_cfg(m: Message, bot: Bot, session) -> bool:
+    """بعد از زدن «حجم دلخواه»: پیام بعدیِ همان کاربر عدد گیگ است. True یعنی مصرف شد."""
+    key = (m.chat.id, m.from_user.id)
+    wait = _cfgwait.get(key)
+    if wait is None:
+        return False
+    exp, prompt_id = wait
+    text = (m.text or "").strip()
+    if not text:
+        return False
+    if time.monotonic() > exp or AI_RE.match(text):
+        _cfgwait.pop(key, None)
+        with suppress(TelegramAPIError):
+            await bot.delete_message(m.chat.id, prompt_id)
+        return False
+    gb = shop.parse_gb(text)
+    if gb is None or gb < shop.MIN_GB:
+        note = await m.reply(f"❌ فقط یک عدد بفرست؛ حداقل {shop.fa(shop.MIN_GB)} گیگ.")
+        asyncio.create_task(_delete_later(bot, m.chat.id, note.message_id, 20))
+        return True
+    _cfgwait.pop(key, None)
+    with suppress(TelegramAPIError):   # پیام درخواستِ قبلی ربات و پیام عددِ کاربر پاک می‌شود
+        await bot.delete_message(m.chat.id, prompt_id)
+    u = m.from_user
+    balance = (await get_wallet(session, m.chat.id, u.id)).coins
+    if balance < shop.price(gb):
+        note = await m.reply(shop.low_coins_text(gb, balance))
+        asyncio.create_task(_delete_later(bot, m.chat.id, note.message_id, 20))
+        return True
+    with suppress(TelegramAPIError):
+        await m.delete()
+    sent = await m.answer(shop.confirm_text(gb, balance), reply_markup=_cfg_confirm_markup(u.id, gb))
+    asyncio.create_task(_delete_later(bot, m.chat.id, sent.message_id, 120))
+    return True
+
+
 async def _drop_menu(cb: CallbackQuery) -> None:
     """بعد از انتخاب یکی از قابلیت‌ها، پیام منو پاک می‌شود."""
     with suppress(TelegramAPIError):
@@ -450,6 +506,11 @@ async def on_menu(cb: CallbackQuery, callback_data: AiMenu, bot: Bot, session, s
         with suppress(TelegramAPIError):
             await cb.message.delete()
         return await cb.answer("❌ تعویض تگ لغو شد.")
+    if d.a == "cb_x":  # لغو خرید کانفیگ (قبل از پرداخت؛ سکه‌ای کم نشده)
+        _cfgwait.pop((chat_id, u.id), None)
+        with suppress(TelegramAPIError):
+            await cb.message.delete()
+        return await cb.answer("❌ خرید کانفیگ لغو شد.")
     if is_sleeping(await session.get(Chat, chat_id)):  # ربات خوابیده
         return await cb.answer("😴 ربات خوابیده؛ فردا صبح بیدار می‌شه.", show_alert=True)
     if d.a == "home" or d.a in VIEWS:  # جابه‌جایی بین دسته‌ها (همان پیام ویرایش می‌شود)
@@ -458,6 +519,48 @@ async def on_menu(cb: CallbackQuery, callback_data: AiMenu, bot: Bot, session, s
             await cb.message.edit_text(VIEW_TEXT[view], reply_markup=menu_markup(d.u, view))
         _arm(bot, chat_id, cb.message.message_id)
         return await cb.answer()
+    if d.a == "cb_c":  # حجم دلخواه کانفیگ: عدد گیگ را در پیام بعدی می‌خواهد
+        sent = await bot.send_message(
+            chat_id, f"⚙️ {mention(u.id, u.full_name)} حجم دلخواه کانفیگ را به گیگ بفرست (فقط عدد، حداقل {shop.fa(shop.MIN_GB)}) 👇\n"
+                     f"💰 هر ۱ گیگ {shop.fa(shop.PRICE_PER_GB)} سکه",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                _btn("❌ لغو", AiMenu(u=u.id, a="cb_x").pack(), "danger")]]))
+        _cfgwait[(chat_id, u.id)] = (time.monotonic() + TAG_WAIT, sent.message_id)
+        asyncio.create_task(_delete_later(bot, chat_id, sent.message_id, TAG_WAIT))
+        await cb.answer()
+        return await _drop_menu(cb)
+    if d.a.startswith("cb_") and d.a[3:].isdigit():  # انتخاب حجم آماده -> صفحهٔ تأیید پرداخت
+        gb = int(d.a[3:])
+        if not shop.valid_gb(gb):
+            return await cb.answer()
+        balance = (await get_wallet(session, chat_id, u.id)).coins
+        if balance < shop.price(gb):
+            return await cb.answer(shop.low_coins_text(gb, balance), show_alert=True)
+        with suppress(TelegramAPIError):
+            await cb.message.edit_text(shop.confirm_text(gb, balance), reply_markup=_cfg_confirm_markup(d.u, gb))
+        _arm(bot, chat_id, cb.message.message_id)
+        return await cb.answer()
+    if d.a.startswith("cby_") and d.a[4:].isdigit():  # تأیید پرداخت: سکه کم می‌شود و سفارش برای ادمین می‌رود
+        gb = int(d.a[4:])
+        if not shop.valid_gb(gb):
+            return await cb.answer()
+        if _cool(("buy", chat_id, u.id), 10):  # جلوگیری از دوبار پرداخت با دوبار زدن
+            return await cb.answer("⏳ چند ثانیه صبر کن!", show_alert=True)
+        chat = await session.get(Chat, chat_id)
+        order, err = await shop.purchase(bot, session, chat_id, chat.title if chat else "", u, gb, settings.admin_ids)
+        if err:
+            return await cb.answer(err, show_alert=True)
+        me = await bot.me()
+        balance = await session.scalar(select(Wallet.coins).where(Wallet.chat_id == chat_id, Wallet.user_id == u.id)) or 0
+        text = (f"✅ {mention(u.id, u.full_name)} پرداخت انجام شد!\n{LINE}\n"
+                f"📦 {shop.fa(gb)} گیگ کانفیگ v2ray · 🪙 {shop.fa(order.coins)} سکه کم شد (موجودی: <b>{shop.fa(balance)}</b>)\n\n"
+                + ("📩 پیام سفارش داخل ربات برات ارسال شد." if order.user_notified
+                   else "📩 برای ادامه وارد ربات شو و استارت بزن؛ پیام سفارشت همان‌جا میاد 👇"))
+        with suppress(TelegramAPIError):
+            await cb.message.edit_text(text, reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(text="📩 رفتن به ربات", url=f"https://t.me/{me.username}?start=order_{order.id}")]]))
+        asyncio.create_task(_delete_later(bot, chat_id, cb.message.message_id, 180))
+        return await cb.answer("✅ پرداخت انجام شد.")
     if d.a in ("coin_h", "coin_t"):  # جواب حدس شیر یا خط؛ فقط برای کسی که سکه را انداخته
         if u.id != d.u:
             return await cb.answer("🪙 این سکه برای کسی است که انداخته؛ خودت از منوی بازی‌ها بنداز 😉", show_alert=True)
@@ -598,7 +701,7 @@ async def on_menu(cb: CallbackQuery, callback_data: AiMenu, bot: Bot, session, s
                      f"👤 {mention(u.id, u.full_name)}\n\n{lines}\n\n"
                      "اگه یکی وصل نشد، بعدی رو امتحان کن 😉",
             link_preview_options=LinkPreviewOptions(is_disabled=True))
-        asyncio.create_task(_delete_later(bot, chat_id, sent.message_id, 600))
+        asyncio.create_task(_delete_later(bot, chat_id, sent.message_id, 180))
         await cb.answer()
         return await _drop_menu(cb)
     if d.a == "tag":  # تعویض تگ تلگرام با سکه

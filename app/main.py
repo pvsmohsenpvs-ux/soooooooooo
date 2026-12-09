@@ -13,7 +13,7 @@ from sqlalchemy import text
 
 from app import config, db, scheduler
 from app.features import parse_birthday
-from app.handlers import fun, group, iran, panel, ttt
+from app.handlers import fun, group, iran, panel, shop_orders, ttt
 from app.middlewares import DbSession
 from app.models import Birthday
 
@@ -47,6 +47,7 @@ async def main() -> None:
     dp.include_router(iran.router)
     dp.include_router(ttt.router)
     dp.include_router(panel.router)
+    dp.include_router(shop_orders.router)
     dp.include_router(fun.router)
     dp.include_router(group.router)
 
