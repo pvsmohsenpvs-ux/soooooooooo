@@ -35,7 +35,8 @@ _cooldown: dict = {}
 _ai_daily: dict = {}
 _fal_daily: dict = {}   # (user, تاریخ تهران) -> تعداد فال امروز
 _lookup: dict = {}   # (chat, user) -> زمان انقضای انتظار برای آیدی «لقب و نقش»
-_tagwait: dict = {}  # (chat, user) -> زمان انقضای انتظار برای متن تگ جدید
+TAG_WAIT = 180       # ثانیه؛ اگر کاربر در این مدت تگ نفرستد، پیام ربات پاک می‌شود
+_tagwait: dict = {}  # (chat, user) -> (زمان انقضا، شمارهٔ پیام درخواست ربات)
 ID_RE = re.compile(r"^(?:\d{5,15}|@?[A-Za-z0-9_]{4,32})$")
 
 
@@ -363,20 +364,25 @@ async def maybe_lookup(m: Message, bot: Bot, session, admin_ids) -> bool:
 async def maybe_tag(m: Message, bot: Bot, session) -> bool:
     """بعد از زدن «تعویض تگ با سکه»: پیام بعدیِ همان کاربر متن تگ جدید است. True یعنی مصرف شد."""
     key = (m.chat.id, m.from_user.id)
-    exp = _tagwait.get(key)
-    if exp is None:
+    wait = _tagwait.get(key)
+    if wait is None:
         return False
+    exp, prompt_id = wait
     text = (m.text or "").strip()
     if not text:
         return False
     if time.monotonic() > exp or AI_RE.match(text):
         _tagwait.pop(key, None)
+        with suppress(TelegramAPIError):
+            await bot.delete_message(m.chat.id, prompt_id)
         return False
     if len(text) > extras.TAG_MAX_LEN:
         note = await m.reply(f"❌ تگ حداکثر {extras.TAG_MAX_LEN} حرف می‌تواند باشد؛ کوتاه‌تر بفرست.")
         asyncio.create_task(_delete_later(bot, m.chat.id, note.message_id, 20))
         return True
     _tagwait.pop(key, None)
+    with suppress(TelegramAPIError):   # پیام درخواستِ قبلی ربات پاک می‌شود
+        await bot.delete_message(m.chat.id, prompt_id)
     u = m.from_user
     wallet = await get_wallet(session, m.chat.id, u.id)
     if wallet.coins < extras.TAG_COST:
@@ -605,13 +611,13 @@ async def on_menu(cb: CallbackQuery, callback_data: AiMenu, bot: Bot, session, s
         if wallet.coins < extras.TAG_COST:
             return await cb.answer(f"🪙 سکه‌ات کافی نیست؛ تعویض تگ {extras.TAG_COST} سکه لازم داره (موجودی: {wallet.coins}).",
                                    show_alert=True)
-        _tagwait[(chat_id, u.id)] = time.monotonic() + 120
         sent = await bot.send_message(
             chat_id, f"🏷 {mention(u.id, u.full_name)} متن تگ جدیدت رو بفرست (حداکثر {extras.TAG_MAX_LEN} حرف) 👇\n"
                      f"🪙 {extras.TAG_COST} سکه کم می‌شه و تگ {extras.TAG_DAYS} روز می‌مونه؛ بعدش تگ قبلیت برمی‌گرده.",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
                 _btn("❌ لغو", AiMenu(u=u.id, a="tag_x").pack(), "danger")]]))
-        asyncio.create_task(_delete_later(bot, chat_id, sent.message_id, 120))
+        _tagwait[(chat_id, u.id)] = (time.monotonic() + TAG_WAIT, sent.message_id)
+        asyncio.create_task(_delete_later(bot, chat_id, sent.message_id, TAG_WAIT))
         await cb.answer()
         return await _drop_menu(cb)
     if d.a == "ttt_u":  # چالش بازی دوز با کاربر؛ خود بازی داخل چت خصوصی ربات انجام می‌شود
