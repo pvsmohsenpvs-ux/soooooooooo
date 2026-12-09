@@ -5,9 +5,10 @@ from datetime import timedelta
 from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from apscheduler.triggers.cron import CronTrigger
 from sqlalchemy import select
 
-from app import db
+from app import autoclean, db
 from app.extras import restore_tags
 from app.handlers.ttt import check_games, monthly_reset, remind_reports
 from app.features import WAKE_TEXT, assignment_text, congrats_text, countdown_text, is_birthday_today, jtoday, now_local
@@ -124,5 +125,8 @@ def start(bot: Bot) -> AsyncIOScheduler:
     sched.add_job(monthly_reset, "interval", minutes=10, args=[bot], max_instances=1, coalesce=True)
     sched.add_job(remind_reports, "interval", minutes=30, args=[bot], max_instances=1, coalesce=True)
     sched.add_job(restore_tags, "interval", minutes=10, args=[bot], max_instances=1, coalesce=True)
+    sched.add_job(autoclean.idle_cancel, "interval", seconds=15, args=[bot], max_instances=1, coalesce=True)
+    sched.add_job(autoclean.purge_all, CronTrigger(hour="0,12", minute=0, timezone="Asia/Tehran"),
+                  args=[bot], max_instances=1, coalesce=True)
     sched.start()
     return sched

@@ -126,3 +126,12 @@ class IranMatch(Base):
     status: Mapped[str] = mapped_column(String(10), default="scheduled")   # scheduled | live | ht | ft
     minute: Mapped[int | None] = mapped_column(Integer, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class PrivateMsg(Base):
+    """پیام‌های چت خصوصی کاربران عادی؛ بعد از ۱۲ ساعت خودکار پاک می‌شوند."""
+    __tablename__ = "private_msgs"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    chat_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    message_id: Mapped[int] = mapped_column(BigInteger)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)

@@ -11,7 +11,7 @@ from aiogram.types import BotCommandScopeAllPrivateChats, BotCommandScopeChat
 
 from sqlalchemy import text
 
-from app import config, db, scheduler
+from app import autoclean, config, db, scheduler, shop
 from app.features import parse_birthday
 from app.handlers import fun, group, iran, panel, shop_orders, ttt
 from app.middlewares import DbSession
@@ -41,9 +41,15 @@ async def main() -> None:
     await seed_owner_birthday(settings)
 
     bot = Bot(settings.bot_token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+    bot.session.middleware(autoclean.TrackBotMessages(settings.admin_ids))
     dp = Dispatcher(storage=MemoryStorage())
     dp["settings"] = settings
     dp.update.outer_middleware(DbSession(db.Session))
+    buttons = {shop.SHOP_BTN, shop.ORDERS_BTN, panel.COINS_BTN, panel.MYBD_BTN, panel.RULES_BTN, panel.HELP_BTN}
+    activity = autoclean.UserActivity(settings.admin_ids, buttons)
+    dp.message.outer_middleware(activity)
+    dp.callback_query.outer_middleware(activity)
+    autoclean.configure(dp.storage, int(settings.bot_token.split(":")[0]))
     dp.include_router(iran.router)
     dp.include_router(ttt.router)
     dp.include_router(panel.router)
