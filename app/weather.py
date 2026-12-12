@@ -80,42 +80,51 @@ async def _get(url: str, params: dict):
         return None
 
 
+def _gauge(aqi: float) -> str:
+    """نوار ۱۰ تکه‌ای برای شاخص کیفیت هوا (۰ تا ۳۰۰+)."""
+    n = max(1, min(10, -(-int(aqi) // 30)))
+    return "▰" * n + "▱" * (10 - n)
+
+
 def build_text(name: str, w: dict, air: dict | None) -> str:
     cur, daily = w["current"], w["daily"]
     icon, desc = _wx(cur.get("weather_code"), cur.get("is_day", 1))
-    lines = [
-        f"{icon} <b>{desc}</b>",
-        f"   ◂ 🌡 <b>{_num(cur['temperature_2m'])}°</b> <i>(حس واقعی {_num(cur['apparent_temperature'])}°)</i>",
-        f"   ◂ 💧 رطوبت <b>{_num(cur['relative_humidity_2m'])}٪</b>  ·  💨 باد <b>{_num(cur['wind_speed_10m'])}</b> کیلومتر/ساعت"]
 
-    body = ["\n".join(lines)]
+    now = "\n".join([
+        f"{icon} <b>{desc}</b>",
+        f"🌡 دما: <b>{_num(cur['temperature_2m'])}°</b>  (حس واقعی {_num(cur['apparent_temperature'])}°)",
+        f"💧 رطوبت: <b>{_num(cur['relative_humidity_2m'])}٪</b>",
+        f"💨 سرعت باد: <b>{_num(cur['wind_speed_10m'])}</b> کیلومتر بر ساعت"])
+
     aq = (air or {}).get("current") or {}
     if aq.get("us_aqi") is not None:
         em, label = _aqi_level(aq["us_aqi"])
-        a = [f"😷 <b>آلودگی هوا</b>", f"   ◂ {em} شاخص <b>{_num(aq['us_aqi'])}</b> · {label}"]
-        parts = []
+        rows = [f"{em} <b>{label}</b>",
+                f"📊 شاخص کیفیت هوا: <b>{_num(aq['us_aqi'])}</b>",
+                _gauge(aq["us_aqi"])]
         if aq.get("pm2_5") is not None:
-            parts.append(f"PM2.5: <b>{_num(aq['pm2_5'])}</b>")
+            rows.append(f"🔬 ذرات PM2.5: <b>{_num(aq['pm2_5'])}</b> میکروگرم")
         if aq.get("pm10") is not None:
-            parts.append(f"PM10: <b>{_num(aq['pm10'])}</b>")
-        if parts:
-            a.append("   ◂ " + "  ·  ".join(parts) + " <i>(µg/m³)</i>")
-        body.append("\n".join(a))
+            rows.append(f"🔬 ذرات PM10: <b>{_num(aq['pm10'])}</b> میکروگرم")
+        air_txt = "\n".join(rows)
     else:
-        body.append("😷 <b>آلودگی هوا</b>\n   ◂ فعلاً اطلاعاتش در دسترس نیست")
+        air_txt = "فعلاً اطلاعات آلودگی این شهر در دسترس نیست."
 
-    fc = ["📅 <b>پیش‌بینی روزهای آینده</b>"]
+    days = []
     for i in range(1, min(4, len(daily["time"]))):
         d = date.fromisoformat(daily["time"][i])
         day = "فردا" if i == 1 else _DAYS[d.weekday()]
         ic, txt = _wx(daily["weather_code"][i])
         rain = daily.get("precipitation_probability_max", [None] * 9)[i]
-        rain_s = f"  ·  🌧 {_num(rain)}٪" if rain is not None else ""
-        fc.append(f"   ◂ <b>{day}</b> {ic} {txt}  ·  🔺{_num(daily['temperature_2m_max'][i])}° 🔻{_num(daily['temperature_2m_min'][i])}°{rain_s}")
-    body.append("\n".join(fc))
+        rain_s = f"  ·  🌧 بارش {_num(rain)}٪" if rain is not None else ""
+        days.append(f"{ic} <b>{day}</b> · {txt}\n"
+                    f"      🔺 بیشینه {_num(daily['temperature_2m_max'][i])}°   🔻 کمینه {_num(daily['temperature_2m_min'][i])}°{rain_s}")
 
     foot = '🕐 <i>بروزرسانی هر ۱۵ دقیقه</i> · <a href="https://open-meteo.com/">Open-Meteo</a>'
-    return f"✨ 🌤 <b>هواشناسی {name}</b> ✨\n{LINE}\n\n" + "\n\n".join(body) + f"\n\n{LINE}\n{foot}"
+    return (f"🌤 <b>هواشناسی {name}</b>\n{LINE}\n\n"
+            f"<b>🌡 هوای الان</b>\n<blockquote>{now}</blockquote>\n"
+            f"<b>😷 آلودگی هوا</b>\n<blockquote>{air_txt}</blockquote>\n"
+            f"<b>📅 پیش‌بینی ۳ روز آینده</b>\n<blockquote>" + "\n\n".join(days) + f"</blockquote>\n{LINE}\n{foot}")
 
 
 async def city_text(idx: int) -> str:
