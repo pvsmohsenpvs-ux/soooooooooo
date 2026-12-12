@@ -127,21 +127,53 @@ def build_text(name: str, w: dict, air: dict | None) -> str:
             f"<b>📅 پیش‌بینی ۳ روز آینده</b>\n<blockquote>" + "\n\n".join(days) + f"</blockquote>\n{LINE}\n{foot}")
 
 
-async def city_text(idx: int) -> str:
-    if not 0 <= idx < len(CITIES):
-        return "⚠️ شهر پیدا نشد."
+async def _load(idx: int):
+    """(داده‌ی هوا، داده‌ی آلودگی) یک شهر با کش ۱۵ دقیقه‌ای؛ None اگر دریافت نشد و کشی هم نیست."""
     c = _cache.get(idx)
     if c and time.monotonic() - c["t"] < CACHE_TTL:
-        return c["text"]
-    name, lat, lon = CITIES[idx]
+        return c["w"], c["air"]
+    _, lat, lon = CITIES[idx]
     w = await _get(WEATHER_URL, {
         "latitude": lat, "longitude": lon, "timezone": "Asia/Tehran", "forecast_days": 4,
         "current": "temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day",
         "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max"})
     if not w or "current" not in w:
-        return c["text"] if c else "⚠️ الان نتونستم هواشناسی رو بگیرم؛ چند دقیقهٔ دیگه دوباره امتحان کن."
+        return (c["w"], c["air"]) if c else None
     air = await _get(AIR_URL, {"latitude": lat, "longitude": lon, "timezone": "Asia/Tehran",
                                "current": "us_aqi,pm2_5,pm10"})
-    text = build_text(name, w, air)
-    _cache[idx] = {"t": time.monotonic(), "text": text}
-    return text
+    _cache[idx] = {"t": time.monotonic(), "w": w, "air": air}
+    return w, air
+
+
+async def city_text(idx: int) -> str:
+    if not 0 <= idx < len(CITIES):
+        return "⚠️ شهر پیدا نشد."
+    data = await _load(idx)
+    if not data:
+        return "⚠️ الان نتونستم هواشناسی رو بگیرم؛ چند دقیقهٔ دیگه دوباره امتحان کن."
+    return build_text(CITIES[idx][0], *data)
+
+
+def city_index(name: str) -> int:
+    """اندیس شهر از روی اسمش؛ پیش‌فرض تهران."""
+    name = (name or "").strip()
+    return next((i for i, c in enumerate(CITIES) if c[0] == name), 0)
+
+
+async def brief(idx: int) -> str | None:
+    """خلاصهٔ کوتاه هوا و آلودگی برای گزارش صبحگاهی؛ None اگر داده نبود."""
+    data = await _load(idx)
+    if not data:
+        return None
+    w, air = data
+    cur, daily = w["current"], w["daily"]
+    icon, desc = _wx(cur.get("weather_code"), cur.get("is_day", 1))
+    rain = daily.get("precipitation_probability_max", [None])[0]
+    rain_s = f"  ·  🌧 بارش {_num(rain)}٪" if rain is not None else ""
+    lines = [f"{icon} <b>{desc}</b>  ·  🌡 الان <b>{_num(cur['temperature_2m'])}°</b>",
+             f"🔺 بیشینهٔ امروز {_num(daily['temperature_2m_max'][0])}°   🔻 کمینه {_num(daily['temperature_2m_min'][0])}°{rain_s}"]
+    aq = (air or {}).get("current") or {}
+    if aq.get("us_aqi") is not None:
+        em, label = _aqi_level(aq["us_aqi"])
+        lines.append(f"😷 آلودگی: {em} <b>{label}</b> (شاخص {_num(aq['us_aqi'])})")
+    return "\n".join(lines)

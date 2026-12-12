@@ -213,3 +213,21 @@ async def crypto_text() -> str:
         return fail
     return _frame("🪙 <b>قیمت لحظه‌ای ارزهای دیجیتال</b>", "\n\n".join(lines),
                   f"🟢 افزایش · 🔴 کاهش (تغییر ۲۴ ساعته)\n🕐 <i>قیمت‌ها به تومان و لحظه‌ای</i>\n{source}")
+
+
+async def morning_block() -> str | None:
+    """خلاصهٔ طلا و دلار برای گزارش صبحگاهی؛ None اگر هیچ قیمتی نبود."""
+    cur = await _tgju()
+    lines = []
+    if cur:
+        g, gdp = _p(cur, "geram18")
+        if g:
+            lines.append(f"🥇 طلای ۱۸ عیار (هر گرم)\n   ◂ <b>{money(g / 10)}</b> تومان{_arrow(gdp)}")
+        d, ddp = _p(cur, "price_dollar_rl")
+        if d:
+            lines.append(f"💵 دلار آمریکا\n   ◂ <b>{money(d / 10)}</b> تومان{_arrow(ddp)}")
+    if not any(l.startswith("💵") for l in lines):
+        rate = await dollar_toman()
+        if rate:
+            lines.append(f"💵 دلار آمریکا\n   ◂ <b>{money(rate)}</b> تومان")
+    return "\n\n".join(lines) or None

@@ -15,6 +15,18 @@ MAX_PERIOD = 8
 ALT_ANCHOR = date(2026, 12, 5)   # شنبهٔ هفته‌ای که عربی برگزار شد؛ هفتهٔ مبنای درس‌های یک‌هفته‌درمیون
 EXAMPLE = "3-4 | اتوکد | کارگاه | نجمی"
 
+# ساعت زنگ‌ها (موقت: کلاس‌ها مجازی است). برای برگشت به حالت عادی PERIOD_TIMES را خالی بگذار: PERIOD_TIMES = {}
+# هر زنگ ۶۰ دقیقه و بین زنگ‌ها ۱۵ دقیقه استراحت: ۸:۱۵–۹:۱۵ ، ۹:۳۰–۱۰:۳۰ ، ۱۰:۴۵–۱۱:۴۵ ، ۱۲:۰۰–۱۳:۰۰
+PERIOD_TIMES = {1: ("8:15", "9:15"), 2: ("9:30", "10:30"), 3: ("10:45", "11:45"), 4: ("12:00", "13:00")}
+_FA = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
+TIMES_NOTE = "💻 کلاس‌ها فعلاً مجازی برگزار می‌شه  ·  ☕ بین زنگ‌ها ۱۵ دقیقه استراحت داریم"
+
+
+def period_time(s) -> str:
+    """ساعت شروع تا پایان درس (از اولین زنگ تا آخرین زنگ)؛ رشتهٔ خالی اگر ساعت زنگ‌ها تعریف نشده باشد."""
+    a, b = PERIOD_TIMES.get(s.start_min), PERIOD_TIMES.get(s.end_min)
+    return f"{a[0]} تا {b[1]}".translate(_FA) if a and b else ""
+
 # برنامهٔ کلاس ۱۰۴ (دهم کامپیوتر): (روز [۰=شنبه], زنگ اول, زنگ آخر, درس, استاد[, alt])
 # alt: ۰=هر هفته (پیش‌فرض)، ۱=یک‌هفته‌درمیون در هفتهٔ مبنا (ALT_ANCHOR)، ۲=یک‌هفته‌درمیون در هفتهٔ بعدش
 CLASS_104 = [
@@ -100,13 +112,22 @@ def _details(s) -> str:
     return ("\n   " + " · ".join(bits)) if bits else ""
 
 
-def _line(s, parity=None) -> str:
+def _line(s, parity=None, times: bool = False) -> str:
     note = ""
     alt = getattr(s, "alt", 0) or 0
     if alt:
         when = "" if parity is None else (" · این هفته" if is_active(s, parity) else " · هفتهٔ بعد")
         note = f" <i>(🔁 یک‌هفته‌درمیون{when})</i>"
-    return f"🔹 <b>{period_label(s)}</b> · {esc(s.title)}{note}{_details(s)}"
+    clock = period_time(s) if times else ""
+    when = f"\n   ⏰ <b>{clock}</b>" if clock else ""
+    return f"🔹 <b>{period_label(s)}</b> · {esc(s.title)}{note}{when}{_details(s)}"
+
+
+def today_items(slots, now: datetime, offset: int = 0) -> list:
+    """درس‌های فعالِ امروز (یا offset روز بعد) به ترتیب زنگ."""
+    day = now + timedelta(days=offset)
+    parity = week_parity(day)
+    return [s for s in _by_day(slots, weekday_of(day)) if is_active(s, parity)]
 
 
 def jalali_str(dt: datetime) -> str:
@@ -125,7 +146,8 @@ def day_text(slots, now: datetime, offset: int = 0) -> str:
     if not items:
         return head + ("🎉 امروز کلاسی نداریم؛ وقتشه استراحت کنی یا درس‌ها رو جمع‌وجور کنی 😎" if offset == 0
                        else "🎉 فردا کلاسی نداریم؛ فردا رو خوش بگذرون 😎")
-    return head + "\n".join(_line(s) for s in items)
+    note = f"\n\n<i>{TIMES_NOTE}</i>" if PERIOD_TIMES else ""
+    return head + "\n".join(_line(s, times=True) for s in items) + note
 
 
 def week_text(slots, today_wd=None, title: str = "برنامهٔ هفتگی کلاس", head: bool = True, now=None) -> str:

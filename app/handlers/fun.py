@@ -12,7 +12,7 @@ from aiogram.types import (CallbackQuery, InaccessibleMessage, InlineKeyboardBut
                            LinkPreviewOptions, Message)
 from sqlalchemy import func, select, update
 
-from app import ai, apifootball, extras, football, hafez, prices, shop, weather
+from app import ai, apifootball, extras, football, hafez, prayer, prices, shop, weather
 from app import fa_football as fa
 from app import schedule as sched
 from app.coins import Wallet, get_wallet
@@ -81,7 +81,7 @@ def _arm(bot: Bot, chat_id: int, message_id: int, delay: int = MENU_IDLE) -> Non
 
 
 VIEWS = {"c_fb": "football", "c_t": "tests", "c_g": "games", "c_p": "profile", "c_r": "rules", "c_ttt": "ttt", "c_tb": "tttbot", "c_s": "sched", "c_px": "proxy",
-         "c_shop": "shop", "c_cfg": "shopcfg", "c_v2": "shopv2", "c_pr": "prices", "c_w": "weather"}
+         "c_shop": "shop", "c_cfg": "shopcfg", "c_v2": "shopv2", "c_pr": "prices", "c_w": "weather", "c_ph": "prayer"}
 VIEW_TEXT = {
     "home": f"🤖 <b>دستیار هوشمند کلاس</b>\n{LINE}\nیکی از دسته‌ها را انتخاب کن 👇",
     "football": f"⚽ <b>فوتبال امروز</b>\n{LINE}\nکدوم بازی‌ها رو می‌خوای؟ 👇",
@@ -99,6 +99,7 @@ VIEW_TEXT = {
                "حجم مورد نظر را انتخاب کن 👇"),
     "prices": f"💰 <b>قیمت ارز</b>\n{LINE}\nکدوم قیمت رو می‌خوای؟ 👇",
     "weather": f"🌤 <b>هواشناسی و آلودگی هوا</b>\n{LINE}\nشهرت رو انتخاب کن 👇",
+    "prayer": f"🕌 <b>اوقات شرعی</b>\n{LINE}\nشهرت رو انتخاب کن 👇",
     "profile": f"👤 <b>پروفایل و لیدربورد</b>\n{LINE}\nیکی را انتخاب کن 👇",
     "rules": f"📜 <b>قوانین و راهنما</b>\n{LINE}\nیکی را انتخاب کن 👇",
 }
@@ -113,7 +114,7 @@ STYLE = {"close": "danger",
          "coin": "primary", "c_ttt": "primary", "coins": "primary", "daily": "success",
          "ttt_u": "primary", "c_tb": "primary",
          "tb_e": "primary", "tb_n": "primary", "tb_h": "primary", "tb_i": "primary",
-         "c_pr": "primary", "c_w": "primary", "pr_g": "primary", "pr_d": "primary", "pr_f": "primary",
+         "c_pr": "primary", "c_w": "primary", "c_ph": "primary", "pr_g": "primary", "pr_d": "primary", "pr_f": "primary",
          "c_px": "primary", "tag": "primary", "c_shop": "primary", "c_cfg": "primary", "c_v2": "primary",
          "cb_c": "primary", "ord": "success", **{f"cb_{g}": "success" for g in shop.PACKS}, "px_h": "primary", "px_i": "primary", "px_s": "primary",
          "s_t": "success", "s_n": "primary", "s_w": "primary",
@@ -168,6 +169,9 @@ def menu_markup(uid: int, view: str = "home") -> InlineKeyboardMarkup:
     elif view == "weather":
         names = [b(f"📍 {c[0]}", f"w_{i}") for i, c in enumerate(weather.CITIES)]
         rows = [names[i:i + 3] for i in range(0, len(names), 3)]
+    elif view == "prayer":
+        names = [b(f"📍 {c[0]}", f"ph_{i}") for i, c in enumerate(weather.CITIES)]
+        rows = [names[i:i + 3] for i in range(0, len(names), 3)]
     elif view == "sched":
         rows = [[b(f"امروز {_day_icon()}", "s_t"), b("🌅 فردا", "s_n")], [b("🗓 کل هفته", "s_w")]]
     elif view == "football":
@@ -182,7 +186,7 @@ def menu_markup(uid: int, view: str = "home") -> InlineKeyboardMarkup:
             [b("🎯 بازی‌ها", "c_g"), b("🎮 تست‌ها", "c_t")],
             [b("💰 قیمت ارز", "c_pr"), b("🛡 پروکسی", "c_px")],
             [b("🔮 فال حافظ", "fal"), b("🛍 فروشگاه AI", "c_shop")],
-            [b("🌤 هواشناسی و آلودگی هوا", "c_w")],
+            [b("🌤 هواشناسی و آلودگی هوا", "c_w")], [b("🕌 اوقات شرعی", "c_ph")],
             [b("👤 پروفایل و لیدربورد", "c_p")], [b("📜 قوانین و راهنما", "c_r")],
             [b("✖️ بستن منو", "close")]])
     back = {"ttt": "c_g", "tttbot": "c_ttt", "shopcfg": "c_shop", "shopv2": "c_cfg"}.get(view, "home")  # بازگشت به یک مرحله قبل
@@ -816,6 +820,13 @@ async def on_menu(cb: CallbackQuery, callback_data: AiMenu, bot: Bot, session, s
         sent = await bot.send_message(chat_id, f"👤 {mention(u.id, u.full_name)}\n\n{text}",
                                       link_preview_options=LinkPreviewOptions(is_disabled=True))
         asyncio.create_task(_delete_later(bot, chat_id, sent.message_id, 180))   # مثل قیمت‌ها بعد از ۳ دقیقه پاک می‌شود
+        return await _drop_menu(cb)
+    if d.a.startswith("ph_") and d.a[3:].isdigit():  # اوقات شرعی یک شهر
+        await cb.answer("⏳ در حال گرفتن اوقات شرعی...")
+        text = await prayer.city_text(int(d.a[3:]))
+        sent = await bot.send_message(chat_id, f"👤 {mention(u.id, u.full_name)}\n\n{text}",
+                                      link_preview_options=LinkPreviewOptions(is_disabled=True))
+        asyncio.create_task(_delete_later(bot, chat_id, sent.message_id, 180))   # بعد از ۳ دقیقه پاک می‌شود
         return await _drop_menu(cb)
     if d.a in ("pr_g", "pr_d", "pr_f"):  # قیمت لحظه‌ای طلا / دلار / ارزهای دیجیتال
         await cb.answer("⏳ در حال گرفتن قیمت...")

@@ -1,4 +1,5 @@
 import logging
+import os
 from contextlib import suppress
 from datetime import timedelta
 
@@ -8,12 +9,13 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from sqlalchemy import select
 
-from app import autoclean, db
+from app import autoclean, db, prices, weather
+from app import schedule as sched_mod
 from app.extras import restore_tags
 from app.handlers.ttt import check_games, monthly_reset, remind_reports
 from app.features import WAKE_TEXT, assignment_text, congrats_text, countdown_text, is_birthday_today, jtoday, now_local
-from app.models import Assignment, BdPin, Birthday, Chat, Countdown, Member
-from app.utils import esc, fmt_left, mention, utcnow
+from app.models import Assignment, BdPin, Birthday, Chat, ClassSlot, Countdown, Member
+from app.utils import LINE, esc, fmt_left, mention, utcnow
 
 log = logging.getLogger(__name__)
 
@@ -115,6 +117,50 @@ async def wake_up(bot: Bot) -> None:
         await s.commit()
 
 
+MORNING_TIME = os.getenv("MORNING_TIME", "07:10")      # ساعت گزارش صبحگاهی (وقت تهران)، مثل 07:10
+MORNING_CITY = os.getenv("MORNING_CITY", "تهران")        # شهرِ هوا و آلودگی در گزارش صبحگاهی
+_morning_sent: dict = {}                                  # chat_id -> روزِ آخرین گزارش (جلوگیری از ارسال دوباره)
+
+
+def _quote(title: str, body: str) -> str:
+    return f"<b>{title}</b>\n<blockquote>{body}</blockquote>"
+
+
+async def morning_report(bot: Bot) -> None:
+    """هر روز صبحِ روزهای کلاسی: برنامهٔ امروز با ساعت زنگ‌ها + هوا و آلودگی + قیمت طلا و دلار."""
+    now = now_local().replace(tzinfo=None)
+    day_key = now.date().isoformat()
+    async with db.Session() as s:
+        chat_ids = (await s.scalars(select(ClassSlot.chat_id).distinct())).all()
+        asleep = set((await s.scalars(select(Chat.id).where(
+            Chat.sleep_until.is_not(None), Chat.sleep_until > utcnow()))).all())
+        slots_by_chat = {cid: (await s.scalars(select(ClassSlot).where(ClassSlot.chat_id == cid))).all()
+                         for cid in chat_ids if cid not in asleep and _morning_sent.get(cid) != day_key}
+    if not slots_by_chat:
+        return
+    wx = await weather.brief(weather.city_index(MORNING_CITY))
+    money = await prices.morning_block()
+    j = sched_mod.jalali_str(now)
+    for cid, slots in slots_by_chat.items():
+        items = sched_mod.today_items(slots, now)
+        if not items:      # روز بدون کلاس (مثلاً پنج‌شنبه و جمعه): گزارشی نمی‌فرستیم
+            _morning_sent[cid] = day_key
+            continue
+        parts = [_quote("📚 برنامهٔ امروز", "\n".join(sched_mod._line(x, times=True) for x in items)
+                        + (f"\n\n<i>{sched_mod.TIMES_NOTE}</i>" if sched_mod.PERIOD_TIMES else ""))]
+        if wx:
+            parts.append(_quote(f"🌤 هوا و آلودگی {MORNING_CITY}", wx))
+        if money:
+            parts.append(_quote("💰 قیمت طلا و دلار", money))
+        text = (f"☀️ <b>صبح بخیر بچه‌ها!</b>\n{LINE}\n🗓 {sched_mod.DAYS[sched_mod.weekday_of(now)]} {j}\n\n"
+                + "\n".join(parts) + f"\n{LINE}\n💙 <i>روز پرانرژی و خوبی داشته باشید</i>")
+        try:
+            await bot.send_message(cid, text)
+        except TelegramAPIError as e:
+            log.warning("morning report failed for chat %s: %s", cid, e)
+        _morning_sent[cid] = day_key
+
+
 def start(bot: Bot) -> AsyncIOScheduler:
     sched = AsyncIOScheduler(timezone="UTC")
     sched.add_job(remind, "interval", minutes=1, args=[bot], max_instances=1, coalesce=True)
@@ -125,6 +171,12 @@ def start(bot: Bot) -> AsyncIOScheduler:
     sched.add_job(monthly_reset, "interval", minutes=10, args=[bot], max_instances=1, coalesce=True)
     sched.add_job(remind_reports, "interval", minutes=30, args=[bot], max_instances=1, coalesce=True)
     sched.add_job(restore_tags, "interval", minutes=10, args=[bot], max_instances=1, coalesce=True)
+    try:
+        mh, mm = (int(x) for x in MORNING_TIME.split(":"))
+    except ValueError:
+        mh, mm = 7, 10
+    sched.add_job(morning_report, CronTrigger(hour=mh, minute=mm, timezone="Asia/Tehran"),
+                  args=[bot], max_instances=1, coalesce=True)
     sched.add_job(autoclean.idle_cancel, "interval", seconds=15, args=[bot], max_instances=1, coalesce=True)
     sched.add_job(autoclean.purge_all, CronTrigger(hour="0,12", minute=0, timezone="Asia/Tehran"),
                   args=[bot], max_instances=1, coalesce=True)
