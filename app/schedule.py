@@ -22,6 +22,10 @@ _FA = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
 TIMES_NOTE = "💻 کلاس‌ها فعلاً مجازی برگزار می‌شه  ·  ☕ بین زنگ‌ها ۱۵ دقیقه استراحت داریم"
 
 
+def _FA_NUM(n) -> str:
+    return str(n).translate(_FA)
+
+
 def period_time(s) -> str:
     """ساعت شروع تا پایان درس (از اولین زنگ تا آخرین زنگ)؛ رشتهٔ خالی اگر ساعت زنگ‌ها تعریف نشده باشد."""
     a, b = PERIOD_TIMES.get(s.start_min), PERIOD_TIMES.get(s.end_min)

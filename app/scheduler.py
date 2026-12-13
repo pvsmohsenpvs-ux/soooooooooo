@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import os
 from contextlib import suppress
@@ -161,6 +162,57 @@ async def morning_report(bot: Bot) -> None:
         _morning_sent[cid] = day_key
 
 
+REMIND_BEFORE = int(os.getenv("REMIND_BEFORE", "10"))   # چند دقیقه قبل از شروع هر درس یادآوری شود (۰ = خاموش)
+_class_reminded: set = set()                              # (chat_id, روز، شناسهٔ درس) برای جلوگیری از تکرار
+
+
+async def _delete_after(bot: Bot, chat_id: int, message_id: int, delay: int) -> None:
+    await asyncio.sleep(delay)
+    with suppress(TelegramAPIError):
+        await bot.delete_message(chat_id, message_id)
+
+
+async def class_reminder(bot: Bot) -> None:
+    """چند دقیقه قبل از شروع هر درس، یک یادآوری کوتاه در گروه (فقط وقتی ساعت زنگ‌ها تعریف شده باشد)."""
+    if REMIND_BEFORE <= 0 or not sched_mod.PERIOD_TIMES:
+        return
+    now = now_local().replace(tzinfo=None)
+    day_key = now.date().isoformat()
+    for k in [k for k in _class_reminded if k[1] != day_key]:   # کلیدهای روزهای قبل را پاک کن
+        _class_reminded.discard(k)
+    async with db.Session() as s:
+        asleep = set((await s.scalars(select(Chat.id).where(
+            Chat.sleep_until.is_not(None), Chat.sleep_until > utcnow()))).all())
+        slots = (await s.scalars(select(ClassSlot))).all()
+    by_chat: dict = {}
+    for x in slots:
+        if x.chat_id not in asleep:
+            by_chat.setdefault(x.chat_id, []).append(x)
+    for cid, chat_slots in by_chat.items():
+        for x in sched_mod.today_items(chat_slots, now):
+            start_t = sched_mod.PERIOD_TIMES.get(x.start_min)
+            key = (cid, day_key, x.id)
+            if not start_t or key in _class_reminded:
+                continue
+            h, m = map(int, start_t[0].split(":"))
+            begin = now.replace(hour=h, minute=m, second=0, microsecond=0)
+            if not begin - timedelta(minutes=REMIND_BEFORE) <= now < begin:
+                continue
+            _class_reminded.add(key)
+            left = max(1, round((begin - now).total_seconds() / 60))
+            bits = [f"👨‍🏫 {esc(x.teacher)}"] if x.teacher else []
+            if x.place:
+                bits.append(f"📍 {esc(x.place)}")
+            text = (f"⏰ <b>{sched_mod._FA_NUM(left)} دقیقه دیگه کلاس شروع می‌شه!</b>\n{LINE}\n"
+                    f"📖 <b>{esc(x.title)}</b>\n🔹 {sched_mod.period_label(x)} · ⏰ {sched_mod.period_time(x)}"
+                    + (("\n" + " · ".join(bits)) if bits else "") + "\n\n💻 <i>لینک کلاس رو آماده کن و سر وقت وصل شو</i>")
+            try:
+                sent = await bot.send_message(cid, text)
+                asyncio.create_task(_delete_after(bot, cid, sent.message_id, (REMIND_BEFORE + 5) * 60))
+            except TelegramAPIError as e:
+                log.warning("class reminder failed for chat %s: %s", cid, e)
+
+
 def start(bot: Bot) -> AsyncIOScheduler:
     sched = AsyncIOScheduler(timezone="UTC")
     sched.add_job(remind, "interval", minutes=1, args=[bot], max_instances=1, coalesce=True)
@@ -177,6 +229,7 @@ def start(bot: Bot) -> AsyncIOScheduler:
         mh, mm = 7, 10
     sched.add_job(morning_report, CronTrigger(hour=mh, minute=mm, timezone="Asia/Tehran"),
                   args=[bot], max_instances=1, coalesce=True)
+    sched.add_job(class_reminder, "interval", minutes=1, args=[bot], max_instances=1, coalesce=True)
     sched.add_job(autoclean.idle_cancel, "interval", seconds=15, args=[bot], max_instances=1, coalesce=True)
     sched.add_job(autoclean.purge_all, CronTrigger(hour="0,12", minute=0, timezone="Asia/Tehran"),
                   args=[bot], max_instances=1, coalesce=True)
